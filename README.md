@@ -382,12 +382,11 @@ Add the entry to `ship.json`'s `services` (e.g. `"cache": "redis"`) and run
 which needs build files in `ship/garage/`; add that one by re-running
 `ship init`.
 
-Re-running `ship init` works for everything. Every prompt defaults to the
-current selection, so pressing Enter keeps it; existing `additionalServices`
-are kept, and every field it doesn't prompt for (`serviceNames`,
-`externalNetwork`, `publishPorts`, `hostUser`, `processes`, `deployCommands`,
-`name`, `extensions`, ...) carries over unchanged. It reads the old file
-leniently, so one invalid field doesn't discard the rest.
+Re-running `ship init` works for every service. Every prompt defaults to the
+current selection, so pressing Enter keeps it. Settings such as `publishPorts`,
+`hostUser`, `deployCommands` and `extensions` carry over from the existing
+`ship.json`. It reads the old file leniently, so one invalid field doesn't
+discard the rest.
 
 Unlike PHP Ship, re-running `ship init` keeps your `ship/Dockerfile`: it is
 yours to edit. `ship init --force` replaces it with the version matching the
@@ -424,9 +423,12 @@ second browser driver or frontend toolchain isn't a coherent idea.
 ### Custom service names and an external network
 
 Every Compose service has a fixed name by default: `app`, and each selected
-service's key (`postgres`, `redis`, ...). Fine for one project on its own,
-but projects that share a Docker network collide on those names. Hand-edit
-`ship.json` when you need to:
+service's key (`postgres`, `redis`, ...). On a shared Docker network, give the
+services that need to be reachable distinct names. Use the **Compose service
+names** prompt in `ship init` after choosing external networks. Enter overrides
+such as `app=client-app, postgres=client-db`. Enter keeps current names,
+`app=app` restores the app default, and `none` restores all listed service
+defaults. The result is saved to `ship.json`:
 
 ```json
 {
@@ -435,13 +437,13 @@ but projects that share a Docker network collide on those names. Hand-edit
 }
 ```
 
-- `serviceNames` renames the app or a selected service. The hostname a
+- `serviceNames` renames the app, a selected service, or a named instance
+  such as `postgres-analytics`. The hostname a
   service injects follows the rename (`DB_HOST=client-db`), as do `ship shell`
   with no argument, `ship db`, `ship manage` and Mutagen sync. Volumes keep
   their original names, so renaming never orphans data. Commands where you
   type the service (`ship exec`, `ship logs`, `ship shell <service>`) take the
-  new name. Additional instances already have distinct names and aren't
-  renamed.
+  new name.
 - `externalNetwork` attaches the app (and every `processes` entry) to a
   Docker network created outside Ship, next to the project's own network —
   for reaching a database or cache that another Compose project runs. Point

@@ -17,6 +17,7 @@ from .compose import app_interface, build_compose, project_name
 from .config import (
     GROUPS_SUPPORTING_ADDITIONAL_INSTANCES,
     INSTANCE_NAME,
+    SERVICE_NAME,
     SILO_IMAGES,
     AdditionalService,
     ConfigError,
@@ -218,6 +219,33 @@ def _silo_selected(services: dict[str, str], additional: list[AdditionalService]
     return services.get("storage") == "silo" or any(entry.service == "silo" for entry in additional)
 
 
+def _prompt_service_names(config: ShipConfig, example: str) -> dict[str, str]:
+    defaults = list(dict.fromkeys([
+        "app", *config.services.values(), *(f"{entry.service}-{entry.name}" for entry in config.additional_services),
+    ]))
+    current = {key: config.service_names[key] for key in defaults if key in config.service_names}
+    current_answer = ", ".join(f"{key}={name}" for key, name in current.items())
+    typer.echo(f"Compose services you can rename: {', '.join(defaults)}. Example: app={example}.")
+    while True:
+        answer = str(wizard.prompt(
+            "Compose service names (default=custom, comma-separated; none to reset)", default=current_answer,
+        )).strip() or current_answer
+        names: dict[str, str] = {}
+        for entry in (answer.split(",") if answer and answer != "none" else []):
+            key, sep, name = (part.strip() for part in entry.partition("="))
+            if not sep or key not in defaults or key in names or not SERVICE_NAME.fullmatch(name):
+                typer.echo("Enter each selected service at most once with a valid lowercase Compose name.", err=True)
+                break
+            names[key] = name
+        else:
+            if answer != "none":
+                names = current | names
+            final_names = [*(names.get(key, key) for key in defaults), *config.processes]
+            if len(set(final_names)) == len(final_names):
+                return {key: name for key, name in names.items() if key != name}
+            typer.echo("Compose service and process names must be unique within the project.", err=True)
+
+
 def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
     """Combine flags, answers, the existing ship.json and detection into the new config."""
     existing = ShipConfig.lenient(root) if (root / "ship.json").exists() else None
@@ -360,6 +388,9 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
         node_assets=base.node_assets if options.node_assets is None else options.node_assets,
         django_collectstatic=base.django_collectstatic and framework == "django",
     )
+    if interactive:
+        example = f"{name}-app" if networks else "my-app"
+        result = replace(result, service_names=_prompt_service_names(result, example))
     checked, problems = ShipConfig.from_data(result.to_json())
     if problems:
         raise ConfigError(" ".join(problems))

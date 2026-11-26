@@ -14,14 +14,16 @@ from tests.helpers import ProjectTestCase, captured, no_uv_prompt
 
 
 @contextmanager
-def answers(prompts, confirms=()):
+def answers(prompts, confirms=(), service_names=()):
     """Script the interactive prompts in order."""
-    prompts, confirms = list(prompts), list(confirms)
+    prompts, confirms, service_names = list(prompts), list(confirms), list(service_names)
     def ask(label, *args, **kwargs):
         if label.startswith("Project name") or label.startswith("External networks"):
             return kwargs.get("default", "")
         if label.startswith("Select a real-time server"):
             return "none"
+        if label.startswith("Compose service names"):
+            return service_names.pop(0) if service_names else kwargs.get("default", "")
         return prompts.pop(0)
     def confirm(label, *args, **kwargs):
         if label.startswith("Write configuration"):
@@ -34,8 +36,8 @@ def answers(prompts, confirms=()):
             patch("python_ship.init.typer.prompt", side_effect=ask) as prompt, \
             patch("python_ship.init.typer.confirm", side_effect=confirm):
         yield prompt
-    if prompts or confirms:
-        raise AssertionError(f"Unused answers: {prompts} {confirms}")
+    if prompts or confirms or service_names:
+        raise AssertionError(f"Unused answers: {prompts} {confirms} {service_names}")
 
 
 class NonInteractiveInitTests(ProjectTestCase):
@@ -258,6 +260,25 @@ class InteractiveInitTests(ProjectTestCase):
                                          "--database", "postgres", "--cache", "redis", "--python", "3.13")
         self.assertEqual(0, code, output.stderr)
         self.assertEqual({"database": "postgres", "cache": "redis"}, ShipConfig.read(self.root).services)
+
+    def test_service_names_are_validated_and_kept_when_editing_another_name(self):
+        flags = ("--name", "billing", "--network", "proxy", "--framework", "generic", "--app", "main:app",
+                 "--server", "uvicorn", "--cache", "redis", "--python", "3.13")
+        with answers(["None"] * 8, confirms=[False], service_names=["app=redis", "app=billing-app, redis=billing-cache"]):
+            code, output = self.run_init(*flags)
+        self.assertEqual(0, code, output.stderr)
+        self.assertIn("must be unique", output.stderr)
+        self.assertIn("Example: app=billing-app", output.stdout)
+        config = ShipConfig.read(self.root)
+        self.assertEqual({"app": "billing-app", "redis": "billing-cache"}, config.service_names)
+        services = self.model(config, production=True)["services"]
+        self.assertIn("external_0", services["billing-app"]["networks"])
+        self.assertIn("billing-cache", services)
+
+        with answers(["None"] * 8, confirms=[False], service_names=["app=app"]):
+            code, output = self.run_init(*flags)
+        self.assertEqual(0, code, output.stderr)
+        self.assertEqual({"redis": "billing-cache"}, ShipConfig.read(self.root).service_names)
 
     def test_no_interaction_flag_never_prompts(self):
         with patch("python_ship.cli.interactive_terminal", return_value=True), \

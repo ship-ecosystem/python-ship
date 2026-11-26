@@ -18,8 +18,13 @@ class Wizard:
         self.defaults: dict[tuple[str, str], Any] = {}
 
     def rewind(self) -> None:
-        self.answers = self.answers[:max(0, self.cursor - 1)]
+        self.restart_from(max(0, self.cursor - 1))
         self.cursor = 0
+
+    def restart_from(self, step: int) -> None:
+        """Discard answers from a particular step and ask them again."""
+        self.answers = self.answers[:step]
+        self.cursor = step
 
     def ask(self, kind: str, label: str, default: Any = None, choices: dict[str, str] | None = None) -> Any:
         if self.cursor < len(self.answers):

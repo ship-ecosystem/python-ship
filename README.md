@@ -102,7 +102,7 @@ ship shell                    # drop into the app container
 ship down
 ```
 
-`ship init` detects Django (`manage.py`), FastAPI and Flask (instances or factories), then suggests the compatible target and server. A framework-free app works too — save this
+`ship init` detects Django (`manage.py`), FastAPI and Flask (instances or factories), then suggests the compatible target and server. Pick the service types you need, or confirm an app-only setup. The wizard asks for the app's Compose service name and the names of any services you selected. A framework-free app works too — save this
 as `main.py` and run `ship init`:
 
 ```python
@@ -366,8 +366,9 @@ Processes may also use `{ "command": ..., "healthcheck": ..., "http": ... }`.
 The HTTP block declares a container port, open role, optional health path and
 public URL setting name. It becomes an endpoint in `release.json`.
 
-Setup uses arrow-key selections, service checkboxes and Ctrl+U to go back;
-piped input has numbered prompts. `-n` never asks questions. The final preview
+Setup uses arrow-key selections, service checkboxes and Ctrl+U to go back.
+Piped input accepts service types by number or name, separated by commas.
+`-n` never asks questions. The final preview
 precedes writes. Scriptable flags include `--name`, repeated `--additional-service
 GROUP=PROVIDER:NAME`, `--process NAME=COMMAND_OR_JSON`, `--network`,
 `--deploy-command`, `--remove-instance`, `--remove-process` and `--no-network`.
@@ -406,8 +407,12 @@ named instance:
 ]
 ```
 
-`ship init` offers these interactively ("Add a named additional service
-instance?") and validates the name. By hand, `name` must be lowercase
+After you select a primary service, `ship init` asks **Add another service as
+a named instance?**. To start with named instances only, tick **Named service
+instances** in the service picker. When no services are selected, choose
+**Use only the app** to continue or **Choose services** to reopen the picker.
+
+`ship init` validates the instance name. When editing `ship.json`, `name` must be lowercase
 letters, digits and underscores, starting with a letter (`analytics`,
 `queue_2`). It becomes two things:
 
@@ -417,18 +422,19 @@ letters, digits and underscores, starting with a letter (`analytics`,
 - The Compose service: `postgres-analytics`, with its own volume
   (`postgres-analytics_data`), and `ship db analytics` opens its shell.
 
-Only `database`, `cache`, `storage`, `search` and `mail` support this; a
-second browser driver or frontend toolchain isn't a coherent idea.
+The built-in providers that support named instances are in `database`, `cache`,
+`storage`, `search` and `mail`. Choose a browser driver, frontend toolchain or
+RabbitMQ in the main picker. Extensions can also offer named instances.
 
 ### Custom service names and an external network
 
 Every Compose service has a fixed name by default: `app`, and each selected
 service's key (`postgres`, `redis`, ...). On a shared Docker network, give the
-services that need to be reachable distinct names. Use the **Compose service
-names** prompt in `ship init` after choosing external networks. Enter overrides
-such as `app=client-app, postgres=client-db`. Enter keeps current names,
-`app=app` restores the app default, and `none` restores all listed service
-defaults. The result is saved to `ship.json`:
+services that need to be reachable distinct names. At **App service name** in
+`ship init`, enter a name such as `client-app`, or press Enter to keep the current
+name. If you select only the app, this is the only naming prompt. Each selected
+service or named instance has its own prompt. Type the original name, such as
+`app` or `postgres`, to restore that default. Custom names are saved to `ship.json`:
 
 ```json
 {

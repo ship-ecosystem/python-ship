@@ -115,13 +115,15 @@ is how it's registered (see [Extending without forking](#extending-without-forki
 
 ## Supporting multiple named instances
 
-`additionalServices` adds a second instance of a service in the `database`,
-`cache`, `storage`, `search` or `mail` group. Your service supports it for
-free as long as it uses `context.service_name`, `context.resource_name` and
-`context.env_prefix` everywhere, as every example above does. Two instances
-then never share a container, a volume or a variable. A service that only
-makes sense once (a browser driver, a frontend toolchain) belongs in a group
-that doesn't allow instances.
+To offer named instances in any group, add `supports_named_instances = True`
+to your service and use `context.service_name`, `context.resource_name` and
+`context.env_prefix` for its container, volumes and settings. Both the init
+picker and Compose check this capability. Use `supports_named_instances = False`
+for a service that should be selected only once.
+
+Providers without the attribute retain the default for their group. The
+`database`, `cache`, `storage`, `search` and `mail` groups allow named instances
+by default.
 
 ## Extending without forking
 

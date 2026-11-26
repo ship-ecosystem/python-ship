@@ -59,7 +59,7 @@ class ShipConfigTests(ProjectTestCase):
         config, problems = ShipConfig.inspect(self.root)
         self.assertIsNone(config)
         report = "\n".join(problems)
-        for marker in ('"framework"', '"app"', "end of life", '"server"', '"services"', "doesn't support additional",
+        for marker in ('"framework"', '"app"', "end of life", '"server"', '"services"',
                        "Bad-Name", '"serviceNames"', '"externalNetwork"', '"extensions"', '"name"', '"siloImage"',
                        '"publishPorts"', '"hostUser"', "is reserved", "process 'app'", '"deployCommands"',
                        '"nodeAssets"', '"djangoCollectstatic" requires', "unknown fields: extra"):

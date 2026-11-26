@@ -16,7 +16,7 @@ from . import __version__
 from .config import ConfigError, ShipConfig, command_argv, http_problem, process_definition
 from .contracts import APP_PROCESS, Interface, ServiceContext, ServiceDefinition, ShipEnvironment, WebServer
 from .mutagen import enabled as mutagen_enabled
-from .plugins import Registry, load_extensions
+from .plugins import Registry, load_extensions, supports_named_instances
 from .security import build_arg as python_floor
 from .services import BROWSER_APP_HOST
 
@@ -80,6 +80,8 @@ def selection_problems(config: ShipConfig, registry: Registry) -> list[str]:
                 f"Additional instance {entry.name!r}: {entry.service!r} belongs to the "
                 f"{service.group!r} group, not {entry.group!r}."
             )
+        elif not supports_named_instances(service):
+            problems.append(f"Service {entry.service!r} doesn't support additional instances.")
     renamable = {"app", *config.services.values(), *(f"{entry.service}-{entry.name}" for entry in config.additional_services)}
     for old in config.service_names:
         if old not in renamable:

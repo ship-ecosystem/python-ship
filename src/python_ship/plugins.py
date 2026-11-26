@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from .adapters import BUILTIN_ADAPTERS
-from .config import RESERVED_COMMANDS, ConfigError, ShipConfig
+from .config import GROUPS_SUPPORTING_ADDITIONAL_INSTANCES, RESERVED_COMMANDS, ConfigError, ShipConfig
 from .contracts import FrameworkAdapter, Interface, ServiceDefinition, WebServer
 from .servers import BUILTIN_SERVERS, RECOMMENDED
 from .services import BUILTIN_SERVICES
@@ -24,6 +24,11 @@ _REQUIRED = {
     "server": ("development_command", "production_command"),
 }
 _OPTIONAL = {"adapter": ("app_environment", "describe_release", "suggest_processes"), "service": ("database_shell", "validate", "http_endpoints"), "server": ()}
+
+
+def supports_named_instances(service: ServiceDefinition) -> bool:
+    """Use an explicit provider capability, with the original group defaults for older providers."""
+    return getattr(service, "supports_named_instances", service.group in GROUPS_SUPPORTING_ADDITIONAL_INSTANCES) is True
 
 
 @dataclass
@@ -89,6 +94,8 @@ def _check(kind: str, selected: str, extension: Any, existing: dict[str, Any]) -
         group = getattr(extension, "group", None)
         if not isinstance(group, str) or not GROUP.fullmatch(group):
             raise ConfigError(f"Extension {selected!r} has an invalid service group {group!r}.")
+        if not isinstance(getattr(extension, "supports_named_instances", False), bool):
+            raise ConfigError(f"Extension {selected!r} must declare supports_named_instances as a boolean.")
     if kind == "server":
         requirement = getattr(extension, "requirement", None)
         if not isinstance(requirement, str) or not requirement.strip():

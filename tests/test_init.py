@@ -10,7 +10,8 @@ from unittest.mock import patch
 from python_ship import __version__
 from python_ship.config import AdditionalService, ConfigError, ShipConfig
 from python_ship.init import GITIGNORE, RELEASE_IGNORE_GUARD, ensure_gitignore
-from tests.helpers import ProjectTestCase, captured, no_uv_prompt
+from python_ship.services import RedisService
+from tests.helpers import FakeEntryPoint, ProjectTestCase, captured, entry_points_for, no_uv_prompt
 
 
 @contextmanager
@@ -22,7 +23,7 @@ def answers(prompts, confirms=(), service_names=()):
             return kwargs.get("default", "")
         if label.startswith("Select a real-time server"):
             return "none"
-        if label.startswith("Compose service names"):
+        if label.startswith(("App service name", "Compose service name for")):
             return service_names.pop(0) if service_names else kwargs.get("default", "")
         return prompts.pop(0)
     def confirm(label, *args, **kwargs):
@@ -89,6 +90,7 @@ class NonInteractiveInitTests(ProjectTestCase):
 
     def test_invalid_flags_fail_without_writing(self):
         for arguments, message in ((["--database", "oracle"], "Unknown database service 'oracle'"),
+                                   (["--additional-service", "broker=rabbitmq:events"], "'rabbitmq' doesn't support additional instances"),
                                    (["--framework", "bottle"], "Unknown framework 'bottle'"),
                                    (["--server", "waitress"], "Unknown web server"),
                                    (["--server", "gunicorn"], "Gunicorn (WSGI) can't serve a ASGI app"),
@@ -196,8 +198,8 @@ class InteractiveInitTests(ProjectTestCase):
         return code, output
 
     def test_picks_every_group_and_python(self):
-        # framework, app, server, database, cache, broker, tasks, storage, search, mail, testing, frontend, python
-        with answers(["generic", "main:app", "uvicorn", "postgres", "2", "None", "celery", "1", "None", "1", "playwright",
+        with answers(["generic", "main:app", "uvicorn", "database, cache, broker, tasks, storage, search, mail, testing, frontend",
+                      "postgres", "2", "None", "celery", "1", "None", "1", "playwright",
                       "Node.js (npm, Vite HMR)", "3.12"],
                      confirms=[False]):
             code, output = self.run_init()
@@ -231,7 +233,7 @@ class InteractiveInitTests(ProjectTestCase):
 
     def test_additional_instances_silo_image_and_validation_retries(self):
         prompts = ["generic", "main:app", "1",
-                   "1", "1", "1", "1", "silo", "1", "1", "1", "1",  # groups: none except storage=silo
+                   "storage", "silo",
                    "database", "mysql", "Bad Name", "analytics",    # first named instance (one invalid name)
                    "1", "1", "analytics", "reports",                # second: database/postgres, name reused, then fixed
                    "distroless",                                    # silo image
@@ -249,33 +251,77 @@ class InteractiveInitTests(ProjectTestCase):
         self.assertIn("past end of life", output.stderr)
 
     def test_invalid_choice_is_asked_again(self):
-        with answers(["9", "generic", "main:app", "uvicorn", *(["None"] * 9), "3.13"], confirms=[False]):
+        with answers(["9", "generic", "main:app", "uvicorn", "None", "Use only the app", "3.13"]):
             code, output = self.run_init()
         self.assertEqual(0, code, output.stderr)
         self.assertIn("'9' is not a valid choice", output.stderr)
 
     def test_flags_skip_their_questions(self):
-        with answers(["None"] * 7, confirms=[False]):
+        with answers(["None"], confirms=[False]):
             code, output = self.run_init("--framework", "generic", "--app", "main:app", "--server", "uvicorn",
                                          "--database", "postgres", "--cache", "redis", "--python", "3.13")
         self.assertEqual(0, code, output.stderr)
         self.assertEqual({"database": "postgres", "cache": "redis"}, ShipConfig.read(self.root).services)
 
+    def test_app_only_asks_for_just_the_app_service_name(self):
+        self.copy_fixture("fastapi_app")
+        with answers(["fastapi", "main:app", "uvicorn", "None", "Use only the app", "3.13"], service_names=["demo-app"]) as prompts:
+            code, output = self.run_init()
+        self.assertEqual(0, code, output.stderr)
+        self.assertIn("Set up this project with just the app?", output.stdout)
+        self.assertIn('Keep the default "app" if you are unsure', output.stdout)
+        self.assertIn("Choose services", output.stdout)
+        self.assertFalse(any(call.args[0].startswith("Compose service name for") for call in prompts.call_args_list))
+        config = ShipConfig.read(self.root)
+        self.assertEqual({}, config.services)
+        self.assertEqual({"app": "demo-app"}, config.service_names)
+
+    def test_choose_services_reopens_the_full_picker_after_selecting_none(self):
+        with answers(["database", "None", "Choose services", "broker", "RabbitMQ"], confirms=[False]):
+            code, output = self.run_init("--framework", "generic", "--app", "main:app", "--server", "uvicorn", "--python", "3.13")
+        self.assertEqual(0, code, output.stderr)
+        self.assertEqual(2, output.stdout.count("Select kinds of service:"))
+        self.assertEqual({"broker": "rabbitmq"}, ShipConfig.read(self.root).services)
+
+    def test_named_only_picker_uses_each_providers_capability(self):
+        class SingleCache(RedisService):
+            key = "single-cache"
+            label = "Single-instance cache"
+            supports_named_instances = False
+
+        class NamedTelemetry(RedisService):
+            key = "telemetry-cache"
+            group = "telemetry"
+            label = "Telemetry cache"
+            supports_named_instances = True
+
+        self.write_config(extensions=["single", "telemetry"])
+        extensions = {"python_ship.services": [FakeEntryPoint("single", SingleCache), FakeEntryPoint("telemetry", NamedTelemetry)]}
+        choices = ["Named service instances", "cache", "redis", "reports", "telemetry", "Telemetry cache", "logs"]
+        with entry_points_for(extensions), answers(choices, confirms=[True, True, False]):
+            code, output = self.run_init("--framework", "generic", "--app", "main:app", "--server", "uvicorn", "--python", "3.13")
+        self.assertEqual(0, code, output.stderr)
+        self.assertNotIn("Set up this project with just the app?", output.stdout)
+        self.assertNotIn("Single-instance cache", output.stdout)
+        config = ShipConfig.read(self.root)
+        self.assertEqual([AdditionalService("cache", "redis", "reports"), AdditionalService("telemetry", "telemetry-cache", "logs")],
+                         config.additional_services)
+
     def test_service_names_are_validated_and_kept_when_editing_another_name(self):
         flags = ("--name", "billing", "--network", "proxy", "--framework", "generic", "--app", "main:app",
                  "--server", "uvicorn", "--cache", "redis", "--python", "3.13")
-        with answers(["None"] * 8, confirms=[False], service_names=["app=redis", "app=billing-app, redis=billing-cache"]):
+        with answers(["None"], confirms=[False], service_names=["redis", "billing-app", "billing-cache"]):
             code, output = self.run_init(*flags)
         self.assertEqual(0, code, output.stderr)
-        self.assertIn("must be unique", output.stderr)
-        self.assertIn("Example: app=billing-app", output.stdout)
+        self.assertIn('The name "redis" is already used', output.stderr)
+        self.assertIn('"billing-app"', output.stdout)
         config = ShipConfig.read(self.root)
         self.assertEqual({"app": "billing-app", "redis": "billing-cache"}, config.service_names)
         services = self.model(config, production=True)["services"]
         self.assertIn("external_0", services["billing-app"]["networks"])
         self.assertIn("billing-cache", services)
 
-        with answers(["None"] * 8, confirms=[False], service_names=["app=app"]):
+        with answers(["None"], confirms=[False], service_names=["app"]):
             code, output = self.run_init(*flags)
         self.assertEqual(0, code, output.stderr)
         self.assertEqual({"redis": "billing-cache"}, ShipConfig.read(self.root).service_names)
@@ -366,7 +412,7 @@ class ServerSuggestionTests(ProjectTestCase):
 
     def test_interactive_picker_lists_only_compatible_servers(self):
         self.copy_fixture("flask_app")
-        with answers(["flask", "app:app", "2", *(["None"] * 9), "3.13"], confirms=[False]):
+        with answers(["flask", "app:app", "2", "None", "Use only the app", "3.13"]):
             with no_uv_prompt(), captured() as output:
                 self.assertEqual(0, self.ship("init"))
         self.assertIn("Select a web server for this WSGI app", output.stdout)

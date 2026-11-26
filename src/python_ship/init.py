@@ -15,7 +15,6 @@ from . import __version__, wizard
 from .capabilities import process_suggestions
 from .compose import app_interface, build_compose, project_name
 from .config import (
-    GROUPS_SUPPORTING_ADDITIONAL_INSTANCES,
     INSTANCE_NAME,
     SERVICE_NAME,
     SILO_IMAGES,
@@ -25,12 +24,13 @@ from .config import (
 )
 from .contracts import FrameworkAdapter
 from .environment import ensure_environment, environment_warnings
-from .plugins import Registry, load_extensions
+from .plugins import Registry, load_extensions, supports_named_instances
 from .security import DEFAULT_PYTHON, problem_with
 from .stubs import asset_stub_problem, publish_stubs, server_stub_problem, stub_version_warning
 from .uv import require_uv
 
 NONE = "none"
+NAMED_INSTANCES = "__named_instances__"
 # Groups `ship init` asks about, in order, with the label used in its prompt.
 GROUPS = {
     "database": "database",
@@ -160,20 +160,43 @@ def _groups(registry: Registry) -> dict[str, str]:
     return groups
 
 
-def _prompt_additional(registry: Registry, existing: list[AdditionalService]) -> list[AdditionalService]:
-    additional = list(existing)
-    if additional:
-        additional = [entry for entry in additional if wizard.confirm(f"Keep instance {entry.name} ({entry.service})?", default=True)]
+def _select_service_groups(groups: dict[str, str], defaults: list[str]) -> set[str]:
+    label = "Select kinds of service"
+    session = wizard.active.get()
+    if session and session.rich:
+        return set(session.ask("checkbox", label, defaults, groups))
+
+    typer.echo(f"\n{label}:")
+    aliases = {}
+    for index, (key, text) in enumerate(groups.items(), 1):
+        typer.echo(f"  [{index}] {text}")
+        aliases.update({str(index): key, key.casefold(): key, text.casefold(): key})
+    while True:
+        answer = str(wizard.prompt("Select kinds of service (comma-separated, or none)", default=",".join(defaults) or NONE))
+        items = [item.strip().casefold() for item in answer.split(",")]
+        if items == [NONE]:
+            return set()
+        if all(item in aliases for item in items):
+            return {aliases[item] for item in items}
+        typer.echo("Choose service types by number or name, or enter none.", err=True)
+
+
+def _prompt_additional(
+    groups: dict[str, str], choices: dict[str, dict[str, str]], existing: list[AdditionalService], *, has_primary: bool,
+) -> list[AdditionalService]:
+    additional = [entry for entry in existing if wizard.confirm(f"Keep instance {entry.name} ({entry.service})?", default=True)]
     used = {entry.name for entry in additional}
-    while wizard.confirm(
-        "Add a named additional service instance (e.g. a second database)?" if not additional else "Add another one?",
-        default=False,
-    ):
-        groups = {group: group for group in GROUPS_SUPPORTING_ADDITIONAL_INSTANCES if registry.in_group(group)}
-        if not groups:
+    while choices:
+        if additional:
+            question = "Add another named service instance?"
+        elif has_primary:
+            question = "Add another service as a named instance?"
+        else:
+            question = "Add a named service instance?"
+        if not wizard.confirm(question, default=False):
             break
         group = select("Which kind of service?", groups)
-        service = select("Which one?", {item.key: item.label for item in registry.in_group(group)})
+        service = select("Which one?", choices[group])
         while True:
             name = str(wizard.prompt(
                 "Name this instance (its env var prefix and Compose service suffix, e.g. \"analytics\")"
@@ -187,6 +210,60 @@ def _prompt_additional(registry: Registry, existing: list[AdditionalService]) ->
         used.add(name)
         additional.append(AdditionalService(group, service, name))
     return additional
+
+
+def _resolve_services(base: ShipConfig, options: InitOptions, registry: Registry) -> tuple[dict[str, str], list[AdditionalService]]:
+    groups = _groups(registry)
+    primary = {group: {item.key: item.label for item in registry.in_group(group)} for group in groups}
+    named: dict[str, dict[str, str]] = {}
+    for group, choices in primary.items():
+        eligible = {key: label for key, label in choices.items() if supports_named_instances(registry.services[key])}
+        if eligible:
+            named[group] = eligible
+    named_groups = {group: groups[group] for group in named}
+    flags = options.selections or {}
+    kinds = {group: groups[group] for group, choices in primary.items() if choices and flags.get(group) is None}
+    defaults = [group for group in kinds if base.services.get(group) in primary[group]]
+    if named:
+        kinds[NAMED_INSTANCES] = "Named service instances"
+
+    existing = [entry for entry in base.additional_services if entry.name not in (options.remove_instances or [])]
+    for raw in options.additional or []:
+        try:
+            group, rest = raw.split("=", 1)
+            service, instance = rest.split(":", 1)
+        except ValueError as exc:
+            raise ConfigError("--additional-service requires GROUP=PROVIDER:NAME.") from exc
+        existing.append(AdditionalService(group, service, instance))
+
+    session = wizard.active.get()
+    checkpoint = session.cursor if session else 0
+    while True:
+        services = {} if options.interactive else dict(base.services)
+        selected = _select_service_groups(kinds, defaults) if options.interactive and kinds else set()
+        for group, providers in primary.items():
+            answer = flags.get(group)
+            if answer is not None and answer != NONE and answer not in providers:
+                raise ConfigError(f"Unknown {group} service {answer!r}; use one of {', '.join([NONE, *providers])}.")
+            if answer is None and group in selected:
+                label = groups[group]
+                answer = select(f"Select {_article(label)} {label}", {NONE: "None", **providers}, base.services.get(group, NONE))
+            if answer == NONE:
+                services.pop(group, None)
+            elif answer is not None:
+                services[group] = answer
+
+        if not options.interactive:
+            return services, existing
+        additional = existing
+        if existing or (named and (services or NAMED_INSTANCES in selected)):
+            additional = _prompt_additional(named_groups, named, existing, has_primary=bool(services))
+        if services or additional or not kinds:
+            return services, additional
+        if select("Set up this project with just the app?", {"app-only": "Use only the app", "choose-services": "Choose services"}) == "app-only":
+            return services, additional
+        if session:
+            session.restart_from(checkpoint)
 
 
 def _prompt_silo_image(current: str) -> str:
@@ -219,31 +296,27 @@ def _silo_selected(services: dict[str, str], additional: list[AdditionalService]
     return services.get("storage") == "silo" or any(entry.service == "silo" for entry in additional)
 
 
-def _prompt_service_names(config: ShipConfig, example: str) -> dict[str, str]:
+def _prompt_service_names(config: ShipConfig, name: str) -> dict[str, str]:
     defaults = list(dict.fromkeys([
         "app", *config.services.values(), *(f"{entry.service}-{entry.name}" for entry in config.additional_services),
     ]))
-    current = {key: config.service_names[key] for key in defaults if key in config.service_names}
-    current_answer = ", ".join(f"{key}={name}" for key, name in current.items())
-    typer.echo(f"Compose services you can rename: {', '.join(defaults)}. Example: app={example}.")
-    while True:
-        answer = str(wizard.prompt(
-            "Compose service names (default=custom, comma-separated; none to reset)", default=current_answer,
-        )).strip() or current_answer
-        names: dict[str, str] = {}
-        for entry in (answer.split(",") if answer and answer != "none" else []):
-            key, sep, name = (part.strip() for part in entry.partition("="))
-            if not sep or key not in defaults or key in names or not SERVICE_NAME.fullmatch(name):
-                typer.echo("Enter each selected service at most once with a valid lowercase Compose name.", err=True)
+    names = {key: config.service_names[key] for key in defaults if key in config.service_names}
+    typer.echo('Docker Compose uses the app service name as a hostname. Keep the default "app" if you are unsure. '
+               f'Use a unique name such as "{name}-app" when sharing a Docker network with other projects.')
+    for key in defaults:
+        current = names.get(key, key)
+        taken = {names.get(other, other) for other in defaults if other != key} | config.processes.keys()
+        label = "App service name" if key == "app" else f"Compose service name for {key}"
+        while True:
+            answer = str(wizard.prompt(label, default=current)).strip() or current
+            if answer != key and not SERVICE_NAME.fullmatch(answer):
+                typer.echo("Use lowercase letters and digits, with words separated by a hyphen or underscore.", err=True)
+            elif answer in taken:
+                typer.echo(f'The name "{answer}" is already used by a service or process in this project.', err=True)
+            else:
                 break
-            names[key] = name
-        else:
-            if answer != "none":
-                names = current | names
-            final_names = [*(names.get(key, key) for key in defaults), *config.processes]
-            if len(set(final_names)) == len(final_names):
-                return {key: name for key, name in names.items() if key != name}
-            typer.echo("Compose service and process names must be unique within the project.", err=True)
+        names[key] = answer
+    return {key: value for key, value in names.items() if key != value}
 
 
 def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
@@ -288,42 +361,7 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
         server = select(f"Select a web server for this {interface.upper()} app", choices, server)
     registry.server(replace(base, server=server), interface)  # Rejects a server that can't run this app.
 
-    services = dict(base.services)
-    flags = options.selections or {}
-    groups = _groups(registry)
-    selected_groups = set(groups)
-    session = wizard.active.get()
-    if interactive and session and session.rich:
-        selected_groups = set(session.ask("checkbox", "Select kinds of service", list(services), groups))
-        services = {key: value for key, value in services.items() if key in selected_groups}
-    for group, label in groups.items():
-        if interactive and group not in selected_groups and flags.get(group) is None:
-            continue
-        choices = {NONE: "None", **{item.key: item.label for item in registry.in_group(group)}}
-        flagged = flags.get(group)
-        if flagged is not None:
-            if flagged != NONE and flagged not in choices:
-                raise ConfigError(f"Unknown {group} service {flagged!r}; use one of {', '.join(choices)}.")
-            answer = flagged
-        elif interactive and len(choices) > 1:
-            answer = select(f"Select {_article(label)} {label}", choices, services.get(group, NONE))
-        else:
-            continue
-        if answer == NONE:
-            services.pop(group, None)
-        else:
-            services[group] = answer
-
-    additional = [entry for entry in base.additional_services if entry.name not in (options.remove_instances or [])]
-    for raw in options.additional or []:
-        try:
-            group, rest = raw.split("=", 1)
-            service, instance = rest.split(":", 1)
-        except ValueError as exc:
-            raise ConfigError("--additional-service requires GROUP=PROVIDER:NAME.") from exc
-        additional.append(AdditionalService(group, service, instance))
-    if interactive:
-        additional = _prompt_additional(registry, additional)
+    services, additional = _resolve_services(base, options, registry)
 
     silo_image = options.silo_image or base.silo_image
     if options.silo_image and options.silo_image not in SILO_IMAGES:
@@ -367,10 +405,6 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
             if health:
                 definition["healthcheck"] = health
             processes[key] = definition
-        if options.networks is None and not options.clear_networks:
-            current = ",".join(base.external_networks)
-            answer = str(wizard.prompt("External networks (comma-separated, optional)", default=current)).strip()
-            networks = [item.strip() for item in answer.split(",") if item.strip()] or None
     result = replace(
         base,
         name=name,
@@ -389,8 +423,11 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
         django_collectstatic=base.django_collectstatic and framework == "django",
     )
     if interactive:
-        example = f"{name}-app" if networks else "my-app"
-        result = replace(result, service_names=_prompt_service_names(result, example))
+        result = replace(result, service_names=_prompt_service_names(result, name))
+        if options.networks is None and not options.clear_networks:
+            current = ",".join(base.external_networks)
+            answer = str(wizard.prompt("External networks (comma-separated, optional)", default=current)).strip()
+            result = replace(result, external_network=[item.strip() for item in answer.split(",") if item.strip()] or None)
     checked, problems = ShipConfig.from_data(result.to_json())
     if problems:
         raise ConfigError(" ".join(problems))

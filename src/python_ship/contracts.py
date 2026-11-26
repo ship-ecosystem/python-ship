@@ -105,7 +105,11 @@ class ServiceContext:
 
 @runtime_checkable
 class ServiceDefinition(Protocol):
-    """One optional piece of the stack, selected per group in ship.json."""
+    """One optional piece of the stack, selected per group in ship.json.
+
+    Providers can declare the optional boolean ``supports_named_instances`` to
+    enable or disable named instances independently of their group.
+    """
 
     key: str
     """Unique key used in ship.json, such as ``"postgres"``."""

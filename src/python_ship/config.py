@@ -37,8 +37,7 @@ SERVICE_NAME = re.compile(r"[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*")
 INSTANCE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 NETWORK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 SILO_IMAGES = ("standard", "distroless")
-# Groups where a second, named instance is a coherent idea. A second app runtime,
-# frontend toolchain or browser driver is not.
+# Default capability for providers that predate the supports_named_instances attribute.
 GROUPS_SUPPORTING_ADDITIONAL_INSTANCES = ("database", "cache", "storage", "search", "mail")
 # Ship's own commands; a process or a framework console command can't take these names.
 RESERVED_COMMANDS = frozenset({
@@ -200,11 +199,6 @@ class ShipConfig:
                 if not isinstance(group, str) or not group or not isinstance(service, str) or not service:
                     problems.append(f"{where} requires a group and a service.")
                     continue
-                if group not in GROUPS_SUPPORTING_ADDITIONAL_INSTANCES:
-                    problems.append(
-                        f"{where}: the {group!r} group doesn't support additional instances; "
-                        f"only {', '.join(GROUPS_SUPPORTING_ADDITIONAL_INSTANCES)} do."
-                    )
                 if not isinstance(name, str) or not INSTANCE_NAME.fullmatch(name):
                     problems.append(
                         f"{where} name {name!r} must use lowercase letters, digits and underscores, "

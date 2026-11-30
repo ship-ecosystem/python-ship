@@ -1,6 +1,6 @@
 """The oldest CPython release per branch that Ship builds an image on.
 
-The generated Compose models pass this to ``ship/Dockerfile`` as the
+The generated Compose models pass this to ``docker/ship/Dockerfile`` as the
 ``SHIP_PYTHON_FLOOR`` build argument, and the Dockerfile fails the build when
 the image's actual Python is older. ship.json's ``python`` is normally a bare
 branch (``"3.13"``), so a stale, locally cached ``python:3.13-slim`` would

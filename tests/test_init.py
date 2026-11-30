@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 import json
 import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +13,7 @@ from python_ship import __version__
 from python_ship.config import AdditionalService, ConfigError, ShipConfig
 from python_ship.init import GITIGNORE, RELEASE_IGNORE_GUARD, ensure_gitignore
 from python_ship.services import RedisService
-from tests.helpers import FakeEntryPoint, ProjectTestCase, captured, entry_points_for, no_uv_prompt
+from tests.helpers import FakeEntryPoint, ProjectTestCase, captured, entry_points_for, fake_docker, no_uv_prompt
 
 
 @contextmanager
@@ -48,7 +50,7 @@ class NonInteractiveInitTests(ProjectTestCase):
         self.assertEqual(0, self.init())
         config = ShipConfig.read(self.root)
         self.assertEqual(("generic", "main:app", "3.13", "uvicorn"), (config.framework, config.app, config.python, config.server))
-        ship = self.root / "ship"
+        ship = self.root / "docker/ship"
         dockerfile = (ship / "Dockerfile").read_text()
         for marker in ("ghcr.io/astral-sh/uv:0.13.3", "uv sync --locked --no-dev", "uv pip install -r requirements.txt",
                        'uv pip install "$SHIP_SERVER_REQUIREMENT"', "AS production", "USER 10001:10001", "AS development"):
@@ -104,7 +106,7 @@ class NonInteractiveInitTests(ProjectTestCase):
                 self.assertEqual(1, self.init(*arguments))
                 self.assertIn(message, self.init_output.stderr)
                 self.assertFalse((self.root / "ship.json").exists())
-                self.assertFalse((self.root / "ship").exists())
+                self.assertFalse((self.root / "docker/ship").exists())
 
     def test_undetectable_app_asks_for_app(self):
         (self.root / "main.py").write_text("x = 1\n")
@@ -112,15 +114,44 @@ class NonInteractiveInitTests(ProjectTestCase):
         self.assertIn("pass it with --app", self.init_output.stderr)
 
     def test_existing_dockerfile_without_config_needs_force(self):
-        (self.root / "ship").mkdir()
-        (self.root / "ship" / "Dockerfile").write_text("FROM custom\n")
+        (self.root / "docker/ship").mkdir(parents=True)
+        (self.root / "docker/ship" / "Dockerfile").write_text("FROM custom\n")
         self.assertEqual(1, self.init())
         self.assertIn("use --force", self.init_output.stderr)
         self.assertEqual(0, self.init("--force"))
-        self.assertIn("AS production", (self.root / "ship" / "Dockerfile").read_text())
+        self.assertIn("AS production", (self.root / "docker/ship" / "Dockerfile").read_text())
 
 
 class RerunTests(ProjectTestCase):
+    def test_migration_archives_managed_files_and_keeps_existing_stack_addressable(self):
+        legacy = self.root / "ship"
+        legacy.mkdir()
+        self.write_config(app="main:app")
+        (legacy / ".ship-version").write_text("0.2.0\n")
+        (legacy / "Dockerfile").write_text("FROM custom\n")
+        (legacy / "docker-compose.generated.yml").write_text("# running stack\n")
+        self.assertEqual(0, self.init())
+        launcher = self.root / "ship"
+        backup = self.root / "docker/ship-legacy"
+        self.assertEqual("FROM custom\n", (backup / "Dockerfile").read_text())
+        self.assertIn("docker/ship/app-entrypoint.py", (self.root / "docker/ship/Dockerfile").read_text())
+        with fake_docker() as docker, captured():
+            self.assertEqual(0, self.ship("ps"))
+            self.assertIn(str(backup / "docker-compose.generated.yml"), docker.last)
+            self.assertEqual(0, self.ship("up"))
+            self.assertEqual(0, self.ship("ps"))
+        self.assertIn(str(self.root / "docker/ship/docker-compose.generated.yml"), docker.last)
+        checked = subprocess.run([sys.executable, str(launcher), "check"], cwd=self.root.parent, check=False,
+                                 capture_output=True, text=True)
+        self.assertEqual(0, checked.returncode, checked.stderr)
+
+    def test_init_preserves_a_project_owned_launcher(self):
+        launch = self.root / "ship"
+        launch.write_text("project-owned command\n")
+        self.assertEqual(0, self.init())
+        self.assertEqual("project-owned command\n", launch.read_text())
+        self.assertIn("Kept the existing project path", self.init_output.stdout)
+
     def test_rerun_keeps_every_field_it_does_not_prompt_for_and_the_dockerfile(self):
         self.assertEqual(0, self.init())
         config = self.write_config(
@@ -130,28 +161,28 @@ class RerunTests(ProjectTestCase):
             publish_ports=True, host_user=False, processes={"worker": "python worker.py"},
             deploy_commands=["python migrate.py"], silo_image="distroless",
         )
-        dockerfile = self.root / "ship" / "Dockerfile"
+        dockerfile = self.root / "docker/ship" / "Dockerfile"
         dockerfile.write_text(dockerfile.read_text() + "# my edit\n")
         self.assertEqual(0, self.init())
         # Everything carries over; init only makes the recommended server explicit.
         self.assertEqual(replace(config, server="uvicorn"), ShipConfig.read(self.root))
         self.assertTrue(dockerfile.read_text().endswith("# my edit\n"))
-        self.assertIn("kept your ship/Dockerfile", self.init_output.stdout)
+        self.assertIn("kept your docker/ship/Dockerfile", self.init_output.stdout)
 
     def test_stale_stub_warns_and_force_republishes(self):
         self.assertEqual(0, self.init())
-        (self.root / "ship" / ".ship-version").write_text("0.0.1\n")
-        (self.root / "ship" / "Dockerfile").write_text("FROM old\n")
+        (self.root / "docker/ship" / ".ship-version").write_text("0.0.1\n")
+        (self.root / "docker/ship" / "Dockerfile").write_text("FROM old\n")
         self.assertEqual(0, self.init())
         self.assertIn("published by python-ship 0.0.1", self.init_output.stderr)
-        self.assertEqual("FROM old\n", (self.root / "ship" / "Dockerfile").read_text())
+        self.assertEqual("FROM old\n", (self.root / "docker/ship" / "Dockerfile").read_text())
         self.assertEqual(0, self.init("--force"))
-        self.assertIn("AS production", (self.root / "ship" / "Dockerfile").read_text())
-        self.assertEqual(__version__, (self.root / "ship" / ".ship-version").read_text().strip())
+        self.assertIn("AS production", (self.root / "docker/ship" / "Dockerfile").read_text())
+        self.assertEqual(__version__, (self.root / "docker/ship" / ".ship-version").read_text().strip())
 
     def test_old_dockerfile_blocks_server_and_asset_changes_until_force(self):
         self.assertEqual(0, self.init())
-        (self.root / "ship" / "Dockerfile").write_text("FROM python:3.13-slim\n")
+        (self.root / "docker/ship" / "Dockerfile").write_text("FROM python:3.13-slim\n")
         self.assertEqual(1, self.init("--server", "hypercorn"))
         self.assertIn("cannot install the selected web server", self.init_output.stderr)
         self.assertEqual(1, self.init("--node-assets"))
@@ -159,7 +190,7 @@ class RerunTests(ProjectTestCase):
         (self.root / "package.json").write_text('{"scripts":{"build":"vite build"}}')
         (self.root / "package-lock.json").write_text('{}')
         self.assertEqual(0, self.init("--server", "hypercorn", "--node-assets", "--force"))
-        dockerfile = (self.root / "ship" / "Dockerfile").read_text()
+        dockerfile = (self.root / "docker/ship" / "Dockerfile").read_text()
         self.assertIn("AS assets", dockerfile)
         self.assertIn("COPY --from=assets /ship-assets/ /app/dist/", dockerfile)
         self.assertEqual(0, self.init("--no-node-assets"))
@@ -167,7 +198,7 @@ class RerunTests(ProjectTestCase):
 
     def test_garage_files_are_published_and_restored(self):
         self.assertEqual(0, self.init("--storage", "garage"))
-        garage = self.root / "ship" / "garage"
+        garage = self.root / "docker/ship" / "garage"
         self.assertIn("__GARAGE_RPC_PUBLIC_ADDR__", (garage / "garage.toml").read_text())
         (garage / "garage.toml").unlink()
         self.assertEqual(0, self.init())

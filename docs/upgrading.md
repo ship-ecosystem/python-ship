@@ -19,6 +19,9 @@ existing stack.
   [shared release contract](https://github.com/ship-ecosystem/spec/blob/main/docs/release-contract.md).
   In particular, image entries use `ref`, and images that the release pins by
   digest require registry access on the deployment host.
-- **Generated files.** Review local template edits before running `ship init
-  --force`. Ship preserves existing environment values. Fill any newly required
-  production settings before building the release.
+- **Generated files.** Run `ship init` to publish templates under `docker/ship/`.
+  Ship archives a previous managed `ship/` directory at `docker/ship-legacy/`
+  and creates a project-root launcher. Review the archived customizations
+  and update any paths in your Compose overrides before rebuilding. Use
+  `ship init --force` to replace an edited Dockerfile in the new location.
+  Fill any newly required production settings before building the release.

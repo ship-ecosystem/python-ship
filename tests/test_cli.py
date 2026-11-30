@@ -75,7 +75,7 @@ class DevelopmentCommandTests(ProjectTestCase):
         return command[command.index("compose") + 1:]
 
     def test_ps_never_rewrites_the_running_stack_model(self):
-        compose = self.root / "ship/docker-compose.generated.yml"
+        compose = self.root / "docker/ship/docker-compose.generated.yml"
         with fake_docker() as docker, captured() as output:
             self.assertEqual(1, self.ship("ps"))
             self.assertIn("run `ship up`", output.stderr)
@@ -135,7 +135,7 @@ class DevelopmentCommandTests(ProjectTestCase):
         self.assertEqual(["down", "--volumes"], commands[4][-2:])
         self.assertEqual(["--progress", "plain", "build"], commands[5][-3:])
         self.assertEqual(["up", "--no-build", "--detach"], commands[6][-3:])
-        compose = self.root / "ship" / "docker-compose.generated.yml"
+        compose = self.root / "docker/ship" / "docker-compose.generated.yml"
         for command in commands:
             self.assertEqual(["docker", "compose", "--project-directory", str(self.root.resolve()), "-f", str(compose.resolve())],
                              [part if not part.startswith("/") else str(type(self.root)(part).resolve()) for part in command[:6]])
@@ -165,12 +165,12 @@ class DevelopmentCommandTests(ProjectTestCase):
         self.assertIn("Docker is required", output.stderr)
 
     def test_up_refuses_broken_stubs_and_warns_about_stale_ones(self):
-        (self.root / "ship" / ".ship-version").write_text("0.0.1\n")
+        (self.root / "docker/ship" / ".ship-version").write_text("0.0.1\n")
         with fake_docker(), captured() as output:
             self.assertEqual(0, self.ship("up"))
         self.assertIn("published by python-ship 0.0.1", output.stderr)
         self.assertIn("http://127.0.0.1:8000", output.stdout)
-        (self.root / "ship" / "check-python-security-floor.py").unlink()
+        (self.root / "docker/ship" / "check-python-security-floor.py").unlink()
         with fake_docker() as docker, captured() as output:
             self.assertEqual(1, self.ship("up"))
         self.assertEqual([], docker.calls)
@@ -260,7 +260,7 @@ class ConfigTestCommandTests(ProjectTestCase):
         (self.root / "ship.json").write_text(json.dumps({"framework": "", "app": "", "python": "bad", "services": [], "extra": True}))
         with captured() as output:
             self.assertEqual(1, self.ship("config:test"))
-        for marker in ("unknown fields", '"framework"', '"app"', '"python"', '"services"', "ship/Dockerfile is missing", "problems found"):
+        for marker in ("unknown fields", '"framework"', '"app"', '"python"', '"services"', "docker/ship/Dockerfile is missing", "problems found"):
             self.assertIn(marker, output.stderr)
 
         self.assertEqual(0, self.init("--app", "main:app"))

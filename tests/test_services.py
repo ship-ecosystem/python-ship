@@ -270,7 +270,7 @@ class CatalogTests(ProjectTestCase):
     def test_garage_seaweedfs_rustfs_details(self):
         service, context = self.context("garage")
         garage = service.compose_fragment(context)["garage"]
-        self.assertEqual({"context": "./ship/garage", "dockerfile": "Dockerfile", "args": {"GARAGE_RPC_PUBLIC_ADDR": "garage:3901"}},
+        self.assertEqual({"context": "./docker/ship/garage", "dockerfile": "Dockerfile", "args": {"GARAGE_RPC_PUBLIC_ADDR": "garage:3901"}},
                          garage["build"])
         self.assertIn("garage_meta:/meta", garage["volumes"])
         self.assertEqual(garage["environment"]["GARAGE_DEFAULT_SECRET_KEY"], service.app_environment(context)["AWS_SECRET_ACCESS_KEY"])

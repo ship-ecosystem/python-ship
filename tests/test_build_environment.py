@@ -41,6 +41,6 @@ class BuildEnvironmentTests(ProjectTestCase):
 
     def test_published_template_has_a_revision_and_entrypoint(self):
         self.init()
-        self.assertTrue((self.root / "ship/.ship-revision").is_file())
-        self.assertTrue((self.root / "ship/app-entrypoint.py").is_file())
+        self.assertTrue((self.root / "docker/ship/.ship-revision").is_file())
+        self.assertTrue((self.root / "docker/ship/app-entrypoint.py").is_file())
         self.assertIn(".ship-secrets/", (self.root / ".dockerignore").read_text())

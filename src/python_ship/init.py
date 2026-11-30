@@ -1,4 +1,4 @@
-"""`ship init`: pick services, write ship.json and publish the ship/ directory."""
+"""`ship init`: pick services, write ship.json and publish project Docker files."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from .config import (
 )
 from .contracts import FrameworkAdapter
 from .environment import ENV_FILES, ensure_environment, environment_warnings, setting_changes
+from .layout import DOCKER_DIRECTORY, archive_legacy_directory, publish_launcher
 from .plugins import Registry, load_extensions, supports_named_instances
 from .ports import Port, available_ports, port_number, suggest_ports
 from .production import read_env
@@ -54,6 +55,7 @@ DOCKERIGNORE = (
     "node_modules/\n**/node_modules/\nstaticfiles/\n"
     ".npmrc\n**/.npmrc\nauth.json\n**/auth.json\n"
     ".git\ndist/\nship/docker-compose.generated.yml\nship/docker-compose.production.yml\n"
+    "docker/ship/docker-compose.generated.yml\ndocker/ship/docker-compose.production.yml\ndocker/ship-legacy/\n"
 )
 # Re-applied as the file's last lines before every production build, so a hand-edited
 # .dockerignore can't re-include a secret or an earlier release into the next image.
@@ -68,6 +70,9 @@ GITIGNORE = (
     "/dist/ship/",
     "/ship/docker-compose.generated.yml",
     "/ship/docker-compose.production.yml",
+    "/docker/ship/docker-compose.generated.yml",
+    "/docker/ship/docker-compose.production.yml",
+    "/docker/ship-legacy/",
 )
 
 VITE_SNIPPET = """\
@@ -582,10 +587,10 @@ def run_init(root: Path, options: InitOptions) -> int:
 
 
 def _run_init(root: Path, options: InitOptions) -> int:
-    dockerfile = root / "ship" / "Dockerfile"
+    dockerfile = root / DOCKER_DIRECTORY / "Dockerfile"
     had_config = (root / "ship.json").exists()
     if dockerfile.exists() and not had_config and not options.force:
-        raise ConfigError("ship/Dockerfile already exists; use --force to replace it.")
+        raise ConfigError("docker/ship/Dockerfile already exists; use --force to replace it.")
     config = resolve_config(root, options)
     host_ports = None
     if options.interactive:
@@ -597,7 +602,8 @@ def _run_init(root: Path, options: InitOptions) -> int:
     for problem in (server_stub_problem(root, config), asset_stub_problem(root, config)):
         if problem and dockerfile.exists() and not options.force:
             raise ConfigError(problem)
-    typer.echo("Files: ship.json, ship/ templates, .gitignore, .dockerignore and missing environment settings.\nCtrl+U returns to the previous question.\n")
+    typer.echo("Files: ship.json, docker/ship/ templates, a project launcher, ignore files and missing environment settings.\n"
+               "Ctrl+U returns to the previous question.\n")
     typer.echo("Planned ship.json:\n" + json.dumps(config.to_json(), indent=2))
     if options.interactive and not wizard.confirm("Write configuration, templates and missing environment settings?", default=True):
         typer.echo("Initialization cancelled. No project files were written.")
@@ -606,6 +612,10 @@ def _run_init(root: Path, options: InitOptions) -> int:
     require_uv(interactive=options.interactive)
     published = publish_stubs(root, config, force=options.force)
     config.write(root)
+    if archive_legacy_directory(root):
+        typer.echo("Moved previous Docker files to docker/ship-legacy/. Review any customizations and update paths in your Compose override.")
+    if not publish_launcher(root):
+        typer.echo("Kept the existing project path `ship`. Use the installed `ship` command.")
     ensure_dockerignore(root)
     ensure_gitignore(root)
     previous_settings = {filename: read_env(root / filename) for filename in ENV_FILES}
@@ -625,9 +635,9 @@ def _run_init(root: Path, options: InitOptions) -> int:
     for item in advice:
         typer.echo(f"ship: note: {item.message}", err=True)
     if published:
-        typer.echo(f"Wrote ship.json and published the ship/ directory (python-ship {__version__}). "
+        typer.echo(f"Wrote ship.json and published docker/ship/ (python-ship {__version__}). "
                    "Run `ship up` to build and start the environment.")
     else:
-        typer.echo("Updated ship.json and kept your ship/Dockerfile. Run `ship up` to apply the changes.")
+        typer.echo("Updated ship.json and kept your docker/ship/Dockerfile. Run `ship up` to apply the changes.")
     return 0
 

@@ -33,7 +33,7 @@ def check_artifact(artifact: Path, base: Path) -> None:
         str(python), "-c",
         "from importlib.resources import files; p=files('python_ship'); "
         "assert all(p.joinpath(n).is_file() for n in "
-        "('py.typed', 'schema/ship.schema.json', 'schema/ship-release.schema.json', 'templates/app-entrypoint.py', 'templates/Dockerfile', 'templates/check-python-security-floor.py', "
+        "('py.typed', 'schema/ship.schema.json', 'schema/ship-release.schema.json', 'templates/app-entrypoint.py', 'templates/Dockerfile', 'templates/launcher', 'templates/check-python-security-floor.py', "
         "'templates/garage/Dockerfile', 'templates/garage/garage.toml'))",
         cwd=project,
     )
@@ -43,9 +43,10 @@ def check_artifact(artifact: Path, base: Path) -> None:
         raise RuntimeError(f"{artifact.name} reports the wrong version: {version!r}")
     run(str(ship), "init", "--no-interaction", "--app", "main:app", cwd=project)
     run(str(ship), "config:test", cwd=project)
-    for relative in ("ship/Dockerfile", "ship/check-python-security-floor.py", "ship.json", ".gitignore"):
+    for relative in ("ship", "docker/ship/Dockerfile", "docker/ship/check-python-security-floor.py", "ship.json", ".gitignore"):
         if not (project / relative).is_file():
             raise RuntimeError(f"{artifact.name} did not create {relative}")
+    run(str(python), str(project / "ship"), "check", cwd=base)
     print(f"PASS: installed {artifact.name} and initialized a project", flush=True)
 
 

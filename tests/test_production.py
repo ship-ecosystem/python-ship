@@ -68,12 +68,12 @@ class BuildCommandTests(ProjectTestCase):
         self.assertEqual(["build", "app", "garage"], command[-3:])
         self.assertIn("--env-file", command)
         self.assertEqual("1", kwargs["env"]["X"])
-        path = self.root / "ship" / "docker-compose.production.yml"
+        path = self.root / "docker/ship" / "docker-compose.production.yml"
         self.assertIn(str(path), command)
         model = json.loads(path.read_text().split("\n", 1)[1])
         self.assertEqual(model["services"]["app"]["image"], model["services"]["worker"]["image"])
         self.assertTrue(model["services"]["app"]["image"].endswith("-app:local"))
-        self.assertFalse((self.root / "ship" / "docker-compose.generated.yml").exists())
+        self.assertFalse((self.root / "docker/ship" / "docker-compose.generated.yml").exists())
         self.assertIn("-app:local (app, worker)", output.stdout)
 
     def test_override_file_never_reaches_production(self):
@@ -88,7 +88,7 @@ class BuildCommandTests(ProjectTestCase):
             self.assertEqual(1, self.ship("build"))
         self.assertEqual([], docker.calls)
         self.assertIn("DB_PASSWORD", output.stderr)
-        (self.root / "ship" / "Dockerfile").write_text("FROM python:3.13-slim\n")
+        (self.root / "docker/ship" / "Dockerfile").write_text("FROM python:3.13-slim\n")
         with fake_docker() as docker, captured() as output:
             self.assertEqual(1, self.ship("build"))
         self.assertEqual([], docker.calls)
@@ -114,13 +114,13 @@ class BuildCommandTests(ProjectTestCase):
 
 class StubCheckTests(ProjectTestCase):
     def test_stub_and_asset_problems(self):
-        self.assertEqual(["ship/Dockerfile is missing; run `ship init`."], stub_problems(self.root, None))
+        self.assertEqual(["docker/ship/Dockerfile is missing; run `ship init`."], stub_problems(self.root, None))
         self.assertIsNotNone(production_stub_problem(self.root))
         self.assertEqual(0, self.init("--app", "main:app", "--storage", "garage"))
         config = ShipConfig.read(self.root)
         self.assertEqual([], stub_problems(self.root, config))
-        (self.root / "ship" / "garage" / "Dockerfile").unlink()
-        self.assertIn("ship/garage/Dockerfile is missing", stub_problems(self.root, config)[0])
+        (self.root / "docker/ship" / "garage" / "Dockerfile").unlink()
+        self.assertIn("docker/ship/garage/Dockerfile is missing", stub_problems(self.root, config)[0])
         assets = ShipConfig(app="main:app", node_assets=True)
         self.assertEqual(["nodeAssets requires package.json with a build script.",
                           "nodeAssets requires package-lock.json for a reproducible build."], asset_problems(self.root, assets))
@@ -147,7 +147,7 @@ class StubCheckTests(ProjectTestCase):
         (self.root / "package-lock.json").write_text('{}')
         with patch("python_ship.stubs.UV_VERSION", "9.9.9"):
             self.assertEqual(0, self.init("--app", "main:app", "--node-assets"))
-        dockerfile = (self.root / "ship" / "Dockerfile").read_text()
+        dockerfile = (self.root / "docker/ship" / "Dockerfile").read_text()
         self.assertIn("FROM node:24.22.3-bookworm-slim@sha256:", dockerfile)
         self.assertIn("ghcr.io/astral-sh/uv:9.9.9", dockerfile)
         self.assertLess(dockerfile.index("AS assets"), dockerfile.index("AS base"))

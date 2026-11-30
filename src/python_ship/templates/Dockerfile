@@ -10,7 +10,7 @@ ARG PYTHON_VERSION
 # The first patched release per Python branch, from the generated Compose file. A stale, locally
 # cached base image fails here instead of building on a release with known vulnerabilities.
 ARG SHIP_PYTHON_FLOOR=""
-COPY ship/check-python-security-floor.py /usr/local/share/ship/check-python-security-floor.py
+COPY docker/ship/check-python-security-floor.py /usr/local/share/ship/check-python-security-floor.py
 RUN SHIP_BASE_IMAGE="python:${PYTHON_VERSION}-slim" SHIP_PYTHON_FLOOR="${SHIP_PYTHON_FLOOR}" \
     python /usr/local/share/ship/check-python-security-floor.py
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -18,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/src \
     VIRTUAL_ENV=/opt/ship-venv \
     PATH="/opt/ship-venv/bin:$PATH"
-COPY ship/app-entrypoint.py /usr/local/bin/ship-app-entrypoint.py
+COPY docker/ship/app-entrypoint.py /usr/local/bin/ship-app-entrypoint.py
 ENTRYPOINT ["python", "/usr/local/bin/ship-app-entrypoint.py"]
 WORKDIR /app
 

@@ -1,6 +1,6 @@
 """Fail the image build on a Python release with known security vulnerabilities.
 
-Published by `ship init` and run by ship/Dockerfile's base stage. ship.json's
+Published by `ship init` and run by docker/ship/Dockerfile's base stage. ship.json's
 "python" is normally a branch ("3.13"), and Docker keeps building on whatever
 python:3.13-slim is cached locally, so this checks the Python actually in the
 image. SHIP_PYTHON_FLOOR is the first patched release per branch, oldest first

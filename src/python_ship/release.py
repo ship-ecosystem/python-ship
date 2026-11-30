@@ -105,7 +105,9 @@ def source_metadata(root: Path) -> dict[str, Any]:
         if not re.fullmatch(r"[a-f0-9]{40,64}", commit):
             return {"gitCommit": None, "dirty": None}
         status = _run(["git", "status", "--porcelain", "--", ".", ":(exclude)dist/ship",
-                       ":(exclude)ship/docker-compose.generated.yml", ":(exclude)ship/docker-compose.production.yml"], root)
+                       ":(exclude)ship/docker-compose.generated.yml", ":(exclude)ship/docker-compose.production.yml",
+                       ":(exclude)docker/ship/docker-compose.generated.yml", ":(exclude)docker/ship/docker-compose.production.yml",
+                       ":(exclude)docker/ship-legacy"], root)
         return {"gitCommit": commit, "dirty": bool(status.stdout.strip())}
     except (OSError, ConfigError):
         return {"gitCommit": None, "dirty": None}

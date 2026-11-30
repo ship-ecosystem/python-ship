@@ -44,7 +44,7 @@ class SessionTests(ProjectTestCase):
         self.assertIn(_label(self.root), create)
         for pattern in IGNORES:
             self.assertIn(pattern, create)
-        for pattern in (".venv", ".env", "node_modules", "ship/docker-compose.*.yml"):
+        for pattern in (".venv", ".env", "node_modules", "docker/ship/docker-compose.*.yml"):
             self.assertIn(pattern, IGNORES)
         self.assertEqual(["mutagen", "sync", "terminate", "--label-selector", _label(self.root)], calls[-1])
 

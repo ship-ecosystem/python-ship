@@ -114,9 +114,10 @@ async def app(scope, receive, send):
     await send({"type": "http.response.body", "body": b"Hello from Ship"})
 ```
 
-`ship init` writes `ship.json` and publishes a `ship/` directory (the
-Dockerfile and its security check) into your project root — both are meant to
-be committed. In scripts and CI, pass everything as options and add
+`ship init` writes `ship.json`, the Docker templates under `docker/ship/`, and
+a project-root `ship` launcher. Commit those files. Run `./ship up` on Linux
+or macOS and `python ship up` on Windows. The installed `ship` command also
+works. In scripts and CI, pass everything as options and add
 `--no-interaction`:
 
 ```sh
@@ -130,8 +131,8 @@ Production is a separate pair of commands, not a flag on `ship up` — see
 
 | Command | What it does |
 |---|---|
-| `ship init` | Interactive picker for the framework, ASGI target, server and services (database, cache, storage, ...); writes `ship.json` and publishes `ship/`. Scriptable flags cover services, instances, processes and networks (`ship init --help`). Re-run it to change selections — see [Adding a service later](#adding-a-service-later). |
-| `ship up` | Regenerates `ship/docker-compose.generated.yml` from `ship.json`, builds the development images, then starts the stack and waits for container healthchecks and an HTTP response. |
+| `ship init` | Picks the framework, app target, server, services and published ports. Writes `ship.json`, the project launcher, and Docker templates under `docker/ship/`. Run `ship init --help` for automation flags. |
+| `ship up` | Regenerates `docker/ship/docker-compose.generated.yml` from `ship.json`, builds the development images, then starts the stack and waits for container healthchecks and an HTTP response. |
 | `ship build` | Builds every project-owned production image, tagged locally. Needs `.env.production` as soon as a selected service has a required credential. See [Production releases](#production-releases). |
 | `ship release --tag <tag> [--force] [--no-env]` | Builds the same images (re-tagged) and assembles the portable release under `dist/ship/<tag>/`. |
 | `ship down [--volumes]` | `docker compose down`. `--volumes` also deletes named volumes (database and storage data — use with care). |
@@ -261,7 +262,7 @@ Built-in images use reviewed tags or digests; release registry references are pi
 | RabbitMQ | `rabbitmq:4.4.1-management-alpine` |
 | Mailpit | `axllent/mailpit:v1.34.0` |
 | Meilisearch | `getmeili/meilisearch:v1.57.0` |
-| Garage | `dxflrs/garage:v2.5.0` (built from `ship/garage/`) |
+| Garage | `dxflrs/garage:v2.5.0` (built from `docker/ship/garage/`) |
 | SeaweedFS | `ghcr.io/chrislusf/seaweedfs:4.47` |
 | RustFS | `rustfs/rustfs:1.0.6` |
 | Silo | `pgsty/silo:RELEASE.2026-11-12T00-00-00Z` |
@@ -422,7 +423,7 @@ Host-port collisions are handled with environment variables, not `ship.json`
 
 Add the entry to `ship.json`'s `services` (e.g. `"cache": "redis"`) and run
 `ship up` — it reads `ship.json` fresh every time. The exception is Garage,
-which needs build files in `ship/garage/`; add that one by re-running
+which needs build files in `docker/ship/garage/`; add that one by re-running
 `ship init`.
 
 Re-running `ship init` works for every service. Every prompt defaults to the
@@ -437,10 +438,9 @@ blank in the example and production templates and omits development-only
 tool settings from the production template. Existing user values stay in
 place unless you explicitly choose a new host port.
 
-Unlike PHP Ship, re-running `ship init` keeps your `ship/Dockerfile`: it is
-yours to edit. `ship init --force` replaces it with the version matching the
-installed python-ship — commit or back up your edits first. Ship records the
-version that published the Dockerfile in `ship/.ship-version`, and `ship up`,
+Re-running `ship init` keeps your `docker/ship/Dockerfile`. Use `ship init --force`
+to replace it with the version matching the installed package. Ship records the
+version that published the Dockerfile in `docker/ship/.ship-version`, and `ship up`,
 `ship init` and `ship config:test` warn when it differs from what's installed.
 
 ### Multiple instances of a service
@@ -605,7 +605,7 @@ ship release --tag 1.2.0    # build + assemble the portable release artifact
 Both build a materially different image from `ship up`'s development one:
 
 - **No bind mount.** The code is copied into the image at build time, through
-  the `builder` → `production` stages of `ship/Dockerfile`.
+  the `builder` → `production` stages of `docker/ship/Dockerfile`.
 - **No build tools, not root.** The production stage carries the installed
   app and server only: no uv, no pip, and it runs as UID 10001.
 - **Framework boot steps run at container *boot*, not build time.** Django
@@ -638,7 +638,7 @@ It is enforced at three points:
 - **`ship init`, `ship config:test` and every command that generates a
   Compose file** reject an end-of-life `python` branch, or a pinned patch
   release below the floor (`"3.13.4"`).
-- **The Dockerfile's `base` stage** runs `ship/check-python-security-floor.py`
+- **The Dockerfile's `base` stage** runs `docker/ship/check-python-security-floor.py`
   against the Python actually in the image, and fails the build if it is below
   the floor. This catches a stale `python:3.13-slim` that Docker keeps reusing
   from its local cache; the fix is in the message: `docker pull` that image.
@@ -883,8 +883,8 @@ unless `publishPorts` is set, and then only the app on `${APP_PORT:-8000}`.
 
 ## Customizing the stack
 
-`ship/docker-compose.generated.yml` is regenerated from `ship.json` by every
-command, so editing it doesn't stick. Add a `docker-compose.override.yml`
+Ship generates `docker/ship/docker-compose.generated.yml` from `ship.json`.
+Add your changes in a `docker-compose.override.yml`
 (`compose.override.yaml` works too) at the project root instead — Compose's
 own [merge rules](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/)
 apply, and every development command picks it up:
@@ -900,7 +900,7 @@ services:
 
 Key overrides by the *renamed* service when you use `serviceNames`. The
 override never applies to `ship build`/`ship release`. For the image itself,
-edit `ship/Dockerfile` directly — `ship init` keeps your edits unless you pass
+edit `docker/ship/Dockerfile` directly — `ship init` keeps your edits unless you pass
 `--force`.
 
 ## Extending ship

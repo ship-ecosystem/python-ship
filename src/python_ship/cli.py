@@ -31,6 +31,7 @@ from .compose import (
     adapter_problems,
     build_compose,
     compose_path,
+    current_development_compose_path,
     host_user,
     render,
     resolve_selections,
@@ -43,6 +44,7 @@ from .contracts import ShipEnvironment
 from .environment import environment_warnings
 from .image_build import build_images, built_stack_prefix, run_pull_args
 from .init import InitOptions, ensure_dockerignore, ensure_gitignore, interactive_terminal, run_init
+from .layout import docker_directory, docker_path
 from .mutagen import enabled as mutagen_enabled
 from .mutagen import start as start_mutagen
 from .mutagen import stop as stop_mutagen
@@ -125,8 +127,11 @@ def override_file(project: Path) -> Path | None:
     return next((project / name for name in OVERRIDE_FILES if (project / name).is_file()), None)
 
 
-def compose_prefix(project: Path, config: ShipConfig) -> list[str]:
+def compose_prefix(project: Path, config: ShipConfig, *, regenerate: bool = False) -> list[str]:
     """The `docker compose` prefix every development command shares, with the override file applied."""
+    active = current_development_compose_path(project)
+    if not regenerate and active != compose_path(project):
+        return _compose_args(project, active)
     return _compose_args(project, write_compose(config, project))
 
 
@@ -140,14 +145,14 @@ def _compose_args(project: Path, path: Path) -> list[str]:
 
 
 def existing_compose_prefix(project: Path) -> list[str]:
-    path = compose_path(project)
+    path = current_development_compose_path(project)
     if not path.is_file():
         fail("The development Compose file is missing; run `ship up` first.")
     return _compose_args(project, path)
 
 
 def service_running(project: Path, service: str) -> bool:
-    if not compose_path(project).is_file():
+    if not current_development_compose_path(project).is_file():
         return False
     command = existing_compose_prefix(project) + ["ps", "--services", "--status", "running"]
     result = subprocess.run(command, cwd=project, capture_output=True, text=True, check=False)
@@ -274,7 +279,7 @@ def read_config(project: Path) -> ShipConfig:
 # Checks shared by config:test, doctor, up, build and release -------------------------------------
 
 def config_problems(project: Path, *, production: bool = True) -> list[str]:
-    """Every independent problem with ship.json, ship/ and both Compose models, in one pass.
+    """Every independent problem with ship.json, Docker files and both Compose models, in one pass.
 
     ``production=False`` skips the production model, for development-only diagnostics.
     """
@@ -405,10 +410,10 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         tasks: Annotated[str | None, typer.Option(help="Background task queue (celery), or none.")] = None,
         silo_image: Annotated[str | None, typer.Option("--silo-image", help="Silo image: standard or distroless.")] = None,
         node_assets: Annotated[bool | None, typer.Option("--node-assets/--no-node-assets", help="Build npm assets into the production image.")] = None,
-        force: Annotated[bool, typer.Option("--force", help="Republish ship/Dockerfile, replacing local edits.")] = False,
+        force: Annotated[bool, typer.Option("--force", help="Republish the project Dockerfile, replacing local edits.")] = False,
         no_interaction: Annotated[bool, typer.Option("--no-interaction", "-n", help="Don't prompt; use options, the existing ship.json and detection.")] = False,
     ) -> int:
-        """Pick services, write ship.json and publish the ship/ directory."""
+        """Pick services, write ship.json and publish the project Docker files."""
         options = InitOptions(
             name=name, node=node_version, additional=additional_service, remove_instances=remove_instance, process_options=process,
             remove_processes=remove_process, networks=network, clear_networks=no_network, deploy=deploy_command,
@@ -423,7 +428,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
 
     @app.command("up", rich_help_panel="Development")
     def up_command() -> int:
-        """Generate ship/docker-compose.generated.yml and start the development stack."""
+        """Generate the development Compose file and start the stack."""
         return execute(up)
 
     @app.command("down", rich_help_panel="Development")
@@ -515,7 +520,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             warning = stub_version_warning(project)
             if warning:
                 warn(warning)
-            typer.echo("ship.json, ship/ and both Compose models are valid.")
+            typer.echo("ship.json, Docker files and both Compose models are valid.")
             return 0
         return execute(action)
 
@@ -600,7 +605,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
                 switch_manager(project, tool, run_on_node)
             # Only the generated frontend image changes; preserve the application Dockerfile.
             from .package_managers import node_dockerfile
-            (project / "ship/node/Dockerfile").write_text(node_dockerfile(project, config.node))
+            (docker_directory(project) / "node/Dockerfile").write_text(node_dockerfile(project, config.node))
             typer.echo("Package manager updated. Review the lockfile, then ship up to rebuild the frontend container.")
             return 0
         return execute(action)
@@ -690,7 +695,7 @@ def up() -> int:
     for item in setup_advice(config, project):
         if item.before_up:
             warn(item.message)
-    prefix = compose_prefix(project, config)
+    prefix = compose_prefix(project, config, regenerate=True)
     # A session left by an earlier container must go before Compose recreates it.
     stop_mutagen(project, required=mutagen_enabled())
     code = build_images(prefix + ["--progress", "plain", "build"], project,
@@ -783,7 +788,7 @@ def doctor() -> int:
     model = build_compose(config, project)
     typer.echo(f"python-ship {__version__}; project {model['name']}; Python {config.python}; "
                f"framework {config.framework}; server {server_for(config, project).key}")
-    typer.echo(f"Published ship/Dockerfile: python-ship {published_version(project) or 'unknown'}")
+    typer.echo(f"Published {docker_path(project, 'Dockerfile')}: python-ship {published_version(project) or 'unknown'}")
     warning = stub_version_warning(project)
     if warning:
         warn(warning)

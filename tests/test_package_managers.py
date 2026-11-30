@@ -52,7 +52,7 @@ class PackageManagerTests(ProjectTestCase):
 
     def test_doctor_does_not_regenerate_the_compose_file(self):
         self.init()
-        path = self.root / "ship/docker-compose.generated.yml"
+        path = self.root / "docker/ship/docker-compose.generated.yml"
         path.write_text("# existing operator model\n")
         before = path.read_bytes()
         with fake_docker(), captured(), patch("python_ship.cli.status", return_value=([], [], 8000)):

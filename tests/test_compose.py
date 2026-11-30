@@ -51,7 +51,7 @@ class DevelopmentModelTests(ProjectTestCase):
         app = model["services"]["app"]
         self.assertEqual(["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"], app["command"])
         self.assertEqual("development", app["build"]["target"])
-        self.assertEqual("ship/Dockerfile", app["build"]["dockerfile"])
+        self.assertEqual("docker/ship/Dockerfile", app["build"]["dockerfile"])
         self.assertEqual("uvicorn==0.54.0", app["build"]["args"]["SHIP_SERVER_REQUIREMENT"])
         self.assertEqual("3.13", app["build"]["args"]["PYTHON_VERSION"])
         self.assertEqual([".:/app"], app["volumes"])

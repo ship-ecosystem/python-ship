@@ -8,6 +8,7 @@ import sys
 from typing import Any
 
 from .contracts import ServiceContext, ServiceDefinition
+from .layout import docker_path
 from .mutagen import enabled as mutagen_enabled
 from .portable import BUILTIN_PORTABLE
 from .production import read_env
@@ -407,7 +408,7 @@ class NodeService:
             # so Vite's watcher (chokidar) polls; under Mutagen the files are local and events work.
             environment["CHOKIDAR_USEPOLLING"] = "true"
         return {context.service_name: {
-            "build": {"context": ".", "dockerfile": "ship/node/Dockerfile"},
+            "build": {"context": ".", "dockerfile": docker_path(context.project_root, "node/Dockerfile")},
             **({"secrets": ["ship_npmrc"]} if context.config.build.get("npmrc") else {}),
             "init": True,
             "working_dir": "/app",

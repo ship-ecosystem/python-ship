@@ -78,8 +78,8 @@ class FloorInComposeTests(ProjectTestCase):
 
     def test_published_dockerfile_runs_the_check_in_the_shared_base_stage(self):
         self.assertEqual(0, self.init("--app", "main:app"))
-        dockerfile = (self.root / "ship" / "Dockerfile").read_text()
-        self.assertTrue((self.root / "ship" / "check-python-security-floor.py").is_file())
+        dockerfile = (self.root / "docker/ship" / "Dockerfile").read_text()
+        self.assertTrue((self.root / "docker/ship" / "check-python-security-floor.py").is_file())
         base = dockerfile.index("AS base")
         self.assertLess(base, dockerfile.index("check-python-security-floor.py"))
         self.assertLess(dockerfile.index("check-python-security-floor.py"), dockerfile.index("AS builder"))

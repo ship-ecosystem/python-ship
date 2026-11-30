@@ -99,7 +99,7 @@ is how it's registered (see [Extending without forking](#extending-without-forki
 - **Write `$$` for a literal `$`.** Compose interpolates `$VAR` in every
   string of the file. A shell command meant to read a container variable
   writes `$$VAR`; see SeaweedFS's identity script.
-- **Need a build context?** Garage builds from `ship/garage/`, which
+- **Need a build context?** Garage builds from `docker/ship/garage/`, which
   `ship init` publishes from `src/python_ship/templates/garage/`. Follow that
   pattern in `stubs.py` for a built-in service.
 

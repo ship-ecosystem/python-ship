@@ -1,4 +1,4 @@
-"""The ship/ directory `ship init` publishes, and checks that it is current."""
+"""Publish managed Docker files and check that they are current."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ from pathlib import Path
 from . import __version__
 from .build_environment import protect_runs
 from .config import ShipConfig
+from .layout import DOCKER_DIRECTORY, docker_directory, docker_path
 from .package_managers import LOCKFILES, asset_stage, inspect_manager, node_dockerfile
 from .uv import UV_VERSION
 
-TEMPLATE_REVISION = "3"
+TEMPLATE_REVISION = "4"
 FLOOR_SCRIPT = "check-python-security-floor.py"
 ASSET_STAGE = """FROM node:24.18.0-alpine3.24 AS assets
 WORKDIR /assets
@@ -44,13 +45,13 @@ def uses_garage(config: ShipConfig) -> bool:
 
 
 def publish_stubs(root: Path, config: ShipConfig, *, force: bool) -> bool:
-    """Publish ship/. Returns whether the Dockerfile was (re)published.
+    """Publish docker/ship/. Returns whether the Dockerfile was (re)published.
 
     The Dockerfile is the project's to edit, so it is only replaced with --force.
     The security floor check is Ship's own and always kept current.
     """
-    ship = root / "ship"
-    ship.mkdir(exist_ok=True)
+    ship = root / DOCKER_DIRECTORY
+    ship.mkdir(parents=True, exist_ok=True)
     dockerfile = ship / "Dockerfile"
     published = force or not dockerfile.exists()
     if published:
@@ -77,17 +78,17 @@ def publish_stubs(root: Path, config: ShipConfig, *, force: bool) -> bool:
 
 
 def published_version(root: Path) -> str | None:
-    path = root / "ship" / ".ship-version"
+    path = docker_directory(root) / ".ship-version"
     return path.read_text(encoding="utf-8").strip() if path.is_file() else None
 
 
 def stub_version_warning(root: Path) -> str | None:
     version = published_version(root)
-    revision_path = root / "ship/.ship-revision"
+    revision_path = docker_directory(root) / ".ship-revision"
     revision = revision_path.read_text().strip() if revision_path.is_file() else None
     if version != __version__ or revision != TEMPLATE_REVISION:
         return (
-            f"ship/Dockerfile was published by python-ship {version or 'an unknown version'}, "
+            f"{docker_path(root, 'Dockerfile')} was published by python-ship {version or 'an unknown version'}, "
             f"but {__version__} is installed. Run `ship init --force` to republish it "
             "(commit or back up any edits first)."
         )
@@ -95,35 +96,36 @@ def stub_version_warning(root: Path) -> str | None:
 
 
 def _dockerfile(root: Path) -> str | None:
-    path = root / "ship" / "Dockerfile"
+    path = docker_directory(root) / "Dockerfile"
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
 def server_stub_problem(root: Path, config: ShipConfig) -> str | None:
     text = _dockerfile(root)
     if text is not None and (config.server or "uvicorn") != "uvicorn" and "SHIP_SERVER_REQUIREMENT" not in text:
-        return "ship/Dockerfile cannot install the selected web server; run `ship init --force` to refresh it."
+        return f"{docker_path(root, 'Dockerfile')} cannot install the selected web server; run `ship init --force` to refresh it."
     return None
 
 
 def asset_stub_problem(root: Path, config: ShipConfig) -> str | None:
     text = _dockerfile(root)
     if config.node_assets and text is not None and "AS assets" not in text:
-        return "nodeAssets requires a refreshed ship/Dockerfile; run `ship init --force`."
+        return f"nodeAssets requires a refreshed {docker_path(root, 'Dockerfile')}; run `ship init --force`."
     return None
 
 
 def stub_problems(root: Path, config: ShipConfig | None) -> list[str]:
-    """Problems with the published ship/ directory that would break a build."""
+    """Problems with published Docker files that would break a build."""
     text = _dockerfile(root)
+    directory = docker_directory(root)
     if text is None:
-        return ["ship/Dockerfile is missing; run `ship init`."]
+        return [f"{docker_path(root, 'Dockerfile')} is missing; run `ship init`."]
     problems = []
-    if FLOOR_SCRIPT in text and not (root / "ship" / FLOOR_SCRIPT).is_file():
-        problems.append(f"ship/{FLOOR_SCRIPT} is missing; run `ship init` to publish it.")
+    if FLOOR_SCRIPT in text and not (directory / FLOOR_SCRIPT).is_file():
+        problems.append(f"{docker_path(root, FLOOR_SCRIPT)} is missing; run `ship init` to publish it.")
     if config is None:
         return problems
-    inputs = root / "ship/.ship-build-inputs"
+    inputs = directory / ".ship-build-inputs"
     expected = {"public": sorted(config.build.get("publicEnv", {})), "secrets": sorted(config.build.get("secrets", [])), "npmrc": config.build.get("npmrc", False), "node": config.node}
     try:
         actual = json.loads(inputs.read_text()) if inputs.is_file() else None
@@ -132,7 +134,7 @@ def stub_problems(root: Path, config: ShipConfig | None) -> list[str]:
     if actual != expected:
         problems.append("Build configuration needs refreshed ship templates; review your edits and run ship init --force.")
     if config.services.get("frontend") == "node":
-        node = root / "ship/node/Dockerfile"
+        node = directory / "node/Dockerfile"
         if not node.is_file() or node.read_text() != node_dockerfile(root, config.node):
             problems.append("Frontend Node template is missing or stale; run ship init --force after reviewing edits.")
     for problem in (server_stub_problem(root, config), asset_stub_problem(root, config)):
@@ -140,9 +142,9 @@ def stub_problems(root: Path, config: ShipConfig | None) -> list[str]:
             problems.append(problem)
     if uses_garage(config):
         problems.extend(
-            f"ship/garage/{name} is missing; run `ship init` to publish Garage's build files."
+            f"{docker_path(root, 'garage/' + name)} is missing; run `ship init` to publish Garage's build files."
             for name in ("Dockerfile", "garage.toml")
-            if not (root / "ship" / "garage" / name).is_file()
+            if not (directory / "garage" / name).is_file()
         )
     return problems
 
@@ -150,8 +152,8 @@ def stub_problems(root: Path, config: ShipConfig | None) -> list[str]:
 def production_stub_problem(root: Path) -> str | None:
     text = _dockerfile(root)
     if text is None or "AS production" not in text:
-        return "ship/Dockerfile has no production stage; run `ship init --force` to refresh it."
-    revision = root / "ship/.ship-revision"
+        return f"{docker_path(root, 'Dockerfile')} has no production stage; run `ship init --force` to refresh it."
+    revision = docker_directory(root) / ".ship-revision"
     if not revision.is_file() or revision.read_text().strip() != TEMPLATE_REVISION:
         return "Production templates are outdated; review edits and run ship init --force."
     return None

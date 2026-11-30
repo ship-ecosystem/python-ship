@@ -15,6 +15,7 @@ from typing import Any
 from . import __version__
 from .config import ConfigError, ShipConfig, command_argv, http_problem, process_definition
 from .contracts import APP_PROCESS, Interface, ServiceContext, ServiceDefinition, ShipEnvironment, WebServer
+from .layout import LEGACY_BACKUP, docker_directory, docker_path
 from .mutagen import enabled as mutagen_enabled
 from .plugins import Registry, load_extensions, supports_named_instances
 from .ports import available_ports
@@ -239,7 +240,7 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
     app: dict[str, Any] = {
         "build": {
             "context": ".",
-            "dockerfile": "ship/Dockerfile",
+            "dockerfile": docker_path(project_root, "Dockerfile"),
             "target": environment.value,
             "args": {
                 "PYTHON_VERSION": config.python,
@@ -484,7 +485,13 @@ def host_user(config: ShipConfig, *, direct_bind: bool = False) -> str | None:
 
 
 def compose_path(project_root: Path, *, production: bool = False) -> Path:
-    return project_root / "ship" / (PRODUCTION_FILE if production else DEVELOPMENT_FILE)
+    return docker_directory(project_root) / (PRODUCTION_FILE if production else DEVELOPMENT_FILE)
+
+
+def current_development_compose_path(project_root: Path) -> Path:
+    path = compose_path(project_root)
+    backup = project_root / LEGACY_BACKUP / DEVELOPMENT_FILE
+    return backup if not path.is_file() and backup.is_file() else path
 
 
 def render(model: dict[str, Any]) -> str:
@@ -497,6 +504,6 @@ def write_compose(config: ShipConfig, project_root: Path, *, production: bool = 
                   model: dict[str, Any] | None = None) -> Path:
     model = build_compose(config, project_root, production=production) if model is None else model
     destination = compose_path(project_root, production=production)
-    destination.parent.mkdir(exist_ok=True)
+    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(render(model), encoding="utf-8")
     return destination

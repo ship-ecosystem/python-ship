@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -25,9 +26,15 @@ class ImageBuildTests(unittest.TestCase):
                 print("Build details", file=sys.stderr)
             else:
                 self.assertEqual(subprocess.STDOUT, kwargs["stderr"])
-                kwargs["stdout"].write("#8 CACHED\nBuild details\n")
-            if tty and not ci:
-                time.sleep(0.1)
+                log = kwargs["stdout"]
+                for line in ("#8 CACHED", "Build details"):
+                    log.write(line + "\n")
+                    log.flush()
+                    if tty and not ci:
+                        deadline = time.monotonic() + 3
+                        while line not in output.stdout and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        self.assertIn(line, output.stdout)
             return subprocess.CompletedProcess(command, code)
 
         with captured() as output, patch("subprocess.run", side_effect=docker), patch.dict(
@@ -63,5 +70,15 @@ class ImageBuildTests(unittest.TestCase):
     def test_spinner_finishes_before_container_progress(self):
         status, output = self.run_build(0, tty=True)
         self.assertEqual(0, status)
-        self.assertIn("\r\x1b[2K⠋ " + self.message, output.stdout)
-        self.assertTrue(output.stdout.endswith("\r\x1b[2K" + self.message + "\nContainer app Starting\n"))
+        self.assertIn("⠋ " + self.message, output.stdout)
+        self.assertRegex(output.stdout, r"\x1b\[2m\s+#8 CACHED\x1b\[0m")
+        self.assertRegex(output.stdout, r"\x1b\[2m\s+Build details\x1b\[0m")
+        visible = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output.stdout).replace("\r", "")
+        self.assertIn(self.message + "\n  #8 CACHED", visible)
+        self.assertTrue(visible.endswith(self.message + "\nContainer app Starting\n"))
+
+    def test_spinner_clears_before_replaying_the_full_failure_log(self):
+        status, output = self.run_build(37, tty=True)
+        self.assertEqual(37, status)
+        self.assertTrue(output.stdout.endswith(self.message + "\n"))
+        self.assertEqual("#8 CACHED\nBuild details\n", output.stderr)

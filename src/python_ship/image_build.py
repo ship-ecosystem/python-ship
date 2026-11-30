@@ -1,18 +1,22 @@
 """Run a Compose build with progress, keeping its log for failures."""
 
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from itertools import cycle
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
+from rich.console import Console, Group
+from rich.live import Live
+from rich.text import Text
 import typer
 
 from .config import ConfigError
@@ -26,42 +30,76 @@ def build_images(
         code = subprocess.run(command, cwd=project, env=env, stdin=subprocess.DEVNULL, check=False).returncode
         return 128 - code if code < 0 else code
 
-    with TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
-        code = _with_progress(command, project, message, env, log)
-        if code:
-            log.seek(0)
-            shutil.copyfileobj(log, sys.stderr)
-            sys.stderr.flush()
-        return 128 - code if code < 0 else code
+    with TemporaryDirectory(prefix="ship-build-") as directory:
+        path = Path(directory) / "build.log"
+        with path.open("w+t", encoding="utf-8", errors="replace") as log:
+            code = _with_progress(command, project, message, env, log, path)
+            if code:
+                log.seek(0)
+                shutil.copyfileobj(log, sys.stderr)
+                sys.stderr.flush()
+    return 128 - code if code < 0 else code
 
 
 def _with_progress(
-    command: list[str], project: Path, message: str, env: Mapping[str, str] | None, log: TextIO,
+    command: list[str], project: Path, message: str, env: Mapping[str, str] | None, log: TextIO, path: Path,
 ) -> int:
     animate = sys.stdin.isatty() and sys.stdout.isatty() and "CI" not in os.environ and os.environ.get("TERM") != "dumb"
-    done = Event()
-    spinner = None
-    if animate:
-        frames = cycle("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-
-        def spin() -> None:
-            while not done.is_set():
-                print(f"\r\x1b[2K{next(frames)} {message}", end="", flush=True)
-                done.wait(0.08)
-
-        spinner = Thread(target=spin, daemon=True)
-        spinner.start()
-    else:
-        print(message, flush=True)
-
-    try:
+    with _build_display(message, path, animate=animate):
         return subprocess.run(command, cwd=project, env=env, stdin=subprocess.DEVNULL,
                               stdout=log, stderr=subprocess.STDOUT, check=False).returncode
-    finally:
-        if spinner is not None:
-            done.set()
-            spinner.join()
-            print(f"\r\x1b[2K{message}", flush=True)
+
+
+@contextmanager
+def _build_display(message: str, path: Path, *, animate: bool) -> Iterator[None]:
+    if not animate:
+        print(message, flush=True)
+        yield
+        return
+
+    done = Event()
+    frames = cycle("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+    console = Console(file=sys.stdout, highlight=False, force_terminal=True)
+    with ExitStack() as display:
+        display.callback(print, message, flush=True)
+        reader = display.enter_context(path.open("rb"))
+        live = display.enter_context(Live(console=console, auto_refresh=False, transient=True,
+                                          redirect_stdout=False, redirect_stderr=False))
+
+        def render_frame(activity: str) -> None:
+            live.update(Group(
+                Text(f"{next(frames)} {message}", no_wrap=True, overflow="ellipsis"),
+                Text(f"  {activity}" if activity else "", style="dim", no_wrap=True, overflow="ellipsis"),
+            ), refresh=True)
+
+        def spin() -> None:
+            activity = ""
+            while not done.wait(0.08):
+                activity = _recent_activity(reader) or activity
+                render_frame(activity)
+
+        render_frame("")
+        spinner = Thread(target=spin, daemon=True)
+        spinner.start()
+        display.callback(spinner.join)
+        display.callback(done.set)
+        yield
+
+
+def _recent_activity(reader: BinaryIO) -> str:
+    """Read a bounded tail without disturbing the file descriptor Docker writes to."""
+    end = os.fstat(reader.fileno()).st_size
+    if end == reader.tell():
+        return ""
+    start = max(0, end - 8192)
+    reader.seek(start)
+    tail = reader.read(end - start).decode("utf-8", errors="replace")
+    for line in reversed(tail.splitlines()):
+        plain = Text.from_ansi(line).plain
+        activity = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", plain).strip()
+        if activity:
+            return activity
+    return ""
 
 
 def run_pull_args(prefix: list[str], project: Path, service: str) -> list[str]:

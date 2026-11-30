@@ -11,7 +11,7 @@ from typing import Any
 
 import typer
 
-from . import __version__, wizard
+from . import __version__, terminal, wizard
 from .capabilities import process_suggestions, setup_advice
 from .compose import app_interface, build_compose, project_name
 from .config import (
@@ -23,17 +23,17 @@ from .config import (
     ShipConfig,
 )
 from .contracts import FrameworkAdapter
-from .environment import ENV_FILES, ensure_environment, environment_warnings, setting_changes
+from .environment import ENV_FILES, ensure_environment, environment_rows, environment_warnings
 from .layout import DOCKER_DIRECTORY, archive_legacy_directory, publish_launcher
 from .plugins import Registry, load_extensions, supports_named_instances
 from .ports import Port, available_ports, port_number, suggest_ports
 from .production import read_env
-from .security import DEFAULT_PYTHON, problem_with
+from .security import NEW_PROJECT_PYTHON, problem_with
+from .service_setup import dependency_advice
 from .stubs import asset_stub_problem, publish_stubs, server_stub_problem, stub_version_warning
 from .uv import require_uv
 
 NONE = "none"
-NAMED_INSTANCES = "__named_instances__"
 # Groups `ship init` asks about, in order, with the label used in its prompt.
 GROUPS = {
     "database": "database",
@@ -177,10 +177,12 @@ def _select_many(label: str, choices: dict[str, str], defaults: list[str]) -> li
     for index, (key, text) in enumerate(choices.items(), 1):
         typer.echo(f"  [{index}] {text}")
         aliases.update({str(index): key, key.casefold(): key, text.casefold(): key})
+    none = str(len(choices) + 1)
+    typer.echo(f"  [{none}] None")
     while True:
         answer = str(wizard.prompt(f"{label} (comma-separated, or none)", default=",".join(defaults) or NONE))
         items = [item.strip().casefold() for item in answer.split(",")]
-        if items == [NONE]:
+        if items in ([NONE], [none]):
             return []
         if all(item in aliases for item in items):
             return list(dict.fromkeys(aliases[item] for item in items))
@@ -230,8 +232,6 @@ def _resolve_services(base: ShipConfig, options: InitOptions, registry: Registry
     flags = options.selections or {}
     kinds = {group: groups[group] for group, choices in primary.items() if choices and flags.get(group) is None}
     defaults = [group for group in kinds if base.services.get(group) in primary[group]]
-    if named:
-        kinds[NAMED_INSTANCES] = "Named service instances"
 
     existing = [entry for entry in base.additional_services if entry.name not in (options.remove_instances or [])]
     for raw in options.additional or []:
@@ -250,10 +250,10 @@ def _resolve_services(base: ShipConfig, options: InitOptions, registry: Registry
         for group, providers in primary.items():
             answer = flags.get(group)
             if answer is not None and answer != NONE and answer not in providers:
-                raise ConfigError(f"Unknown {group} service {answer!r}; use one of {', '.join([NONE, *providers])}.")
+                raise ConfigError(f"Unknown {group} service {answer!r}; use one of {', '.join([*providers, NONE])}.")
             if answer is None and group in selected:
                 label = groups[group]
-                answer = select(f"Select {_article(label)} {label}", {NONE: "None", **providers}, base.services.get(group, NONE))
+                answer = select(f"Select {_article(label)} {label}", {**providers, NONE: "None"}, base.services.get(group, NONE))
             if answer == NONE:
                 services.pop(group, None)
             elif answer is not None:
@@ -262,7 +262,7 @@ def _resolve_services(base: ShipConfig, options: InitOptions, registry: Registry
         if not options.interactive:
             return services, existing
         additional = existing
-        if existing or (named and (services or NAMED_INSTANCES in selected)):
+        if existing or named:
             additional = _prompt_additional(named_groups, named, existing, has_primary=bool(services))
         if services or additional or not kinds:
             return services, additional
@@ -387,7 +387,7 @@ def _prompt_ports(config: ShipConfig, root: Path) -> tuple[ShipConfig, dict[str,
         else:
             defaults = [port.id for port in available.values() if port.legacy and (not production or config.publish_ports)]
         if production:
-            typer.echo("Published production ports may be public. Keep App HTTP private for a proxy on the Docker network.")
+            terminal.note("Published production ports may be public. Clear App HTTP to use a proxy on the Docker network.")
         labels = {key: f"{_port_label(port, config)} · {port.target}/{port.protocol.upper()}" for key, port in available.items()}
         selected = _select_many(f"Publish ports in {environment}", labels, [key for key in defaults if key in labels]) if labels else []
         ports = [available[key] for key in selected]
@@ -404,8 +404,9 @@ def _prompt_ports(config: ShipConfig, root: Path) -> tuple[ShipConfig, dict[str,
 def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
     """Combine flags, answers, the existing ship.json and detection into the new config."""
     existing = ShipConfig.lenient(root) if (root / "ship.json").exists() else None
-    base = existing or ShipConfig()
+    base = existing or ShipConfig(python=NEW_PROJECT_PYTHON)
     name = options.name or base.name or project_name(base, root)
+    wizard.stage("Application")
     if interactive := options.interactive:
         if not options.name:
             name = str(wizard.prompt("Project name (keep stable after deployment)", default=name)).strip()
@@ -445,6 +446,7 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
 
     if framework != base.framework:
         registry = load_extensions(replace(base, framework=framework))
+    wizard.stage("Services")
     services, additional = _resolve_services(base, options, registry)
 
     silo_image = options.silo_image or base.silo_image
@@ -459,7 +461,7 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
         if problem:
             raise ConfigError(problem)
     elif interactive:
-        python = _prompt_python(base.python or DEFAULT_PYTHON)
+        python = _prompt_python(base.python)
 
     processes = {key: value for key, value in base.processes.items() if key not in (options.remove_processes or [])}
     for raw in options.process_options or []:
@@ -472,8 +474,9 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
             raise ConfigError(f"Invalid JSON process {key!r}.") from exc
     networks = None if options.clear_networks else options.networks if options.networks is not None else base.external_network
     if interactive:
+        wizard.stage("Processes and networking")
         processes = {key: value for key, value in processes.items() if wizard.confirm(f"Keep process {key}?", default=True)}
-        for key, value in process_suggestions(adapter, replace(base, framework=framework, app=app), root).items():
+        for key, value in process_suggestions(adapter, replace(base, framework=framework, app=app, services=services), root).items():
             if key not in processes and wizard.confirm(f"Run suggested process {key} in production?", default=False):
                 processes[key] = value
         while wizard.confirm("Add a custom production process?", default=False):
@@ -481,7 +484,9 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
             command = str(wizard.prompt("Process command")).strip()
             definition: dict[str, Any] = {"command": command}
             if wizard.confirm("Does this process receive HTTP or WebSocket traffic?", default=False):
-                definition["http"] = {"port": int(wizard.prompt("Container port", type=int)),
+                while (port := port_number(str(wizard.prompt("Container port")).strip())) is None:
+                    terminal.warning("Enter a port number from 1 to 65535.")
+                definition["http"] = {"port": port,
                     "role": str(wizard.prompt("HTTP role", default="websocket")),
                     "health": str(wizard.prompt("Healthy path (empty when unknown)", default="")) or None,
                     "urlSetting": str(wizard.prompt("Public URL setting name (empty when unknown)", default="")) or None}
@@ -580,6 +585,7 @@ def run_init(root: Path, options: InitOptions) -> int:
     session = wizard.terminal_wizard()
     token = wizard.active.set(session)
     try:
+        terminal.heading("Ship · Initialize project")
         while True:
             try:
                 return _run_init(root, options)
@@ -595,23 +601,27 @@ def _run_init(root: Path, options: InitOptions) -> int:
     if dockerfile.exists() and not had_config and not options.force:
         raise ConfigError("docker/ship/Dockerfile already exists; use --force to replace it.")
     config = resolve_config(root, options)
+    if not had_config and config.port_publishing is None:
+        development = available_ports(build_compose(config, root)["services"], production=False)
+        config = replace(config, port_publishing={
+            "development": [port.id for port in development.values() if port.legacy],
+            "production": [f"{config.app_service}:8000"],
+        })
     host_ports = None
     if options.interactive:
+        wizard.stage("Published ports")
         config, host_ports = _prompt_ports(config, root)
     # Validate the complete model before writing any project file.
-    build_compose(config, root)
-    build_compose(config, root, production=True)
+    models = {"development": build_compose(config, root), "production": build_compose(config, root, production=True)}
     advice = setup_advice(config, root)
     for problem in (server_stub_problem(root, config), asset_stub_problem(root, config)):
         if problem and dockerfile.exists() and not options.force:
             raise ConfigError(problem)
-    typer.echo("Files: ship.json, docker/ship/ templates, a project launcher, ignore files and missing environment settings.\n"
-               "Ctrl+U returns to the previous question.\n")
-    typer.echo("Planned ship.json:\n" + json.dumps(config.to_json(), indent=2))
+    _show_plan(config, root, models, host_ports)
     if options.interactive and not wizard.confirm("Write configuration, templates and missing environment settings?", default=True):
         typer.echo("Initialization cancelled. No project files were written.")
         return 0
-    typer.echo("Preparing Ship project files…")
+    terminal.note("Preparing Ship project files…")
     require_uv(interactive=options.interactive)
     published = publish_stubs(root, config, force=options.force)
     config.write(root)
@@ -622,25 +632,65 @@ def _run_init(root: Path, options: InitOptions) -> int:
     ensure_dockerignore(root)
     ensure_gitignore(root)
     previous_settings = {filename: read_env(root / filename) for filename in ENV_FILES}
-    ensure_environment(config, root, host_ports)
-    if options.interactive:
-        for line in setting_changes(root, previous_settings):
-            typer.echo(line)
+    managed = ensure_environment(config, root, host_ports)
+    for filename in ENV_FILES:
+        rows = environment_rows(config, root, filename, previous_settings[filename], managed[filename])
+        terminal.table(filename, ("Key", "Value", "Used for", "Status"), rows)
     for message in environment_warnings(config, root):
-        typer.echo(f"ship: warning: {message}", err=True)
+        terminal.warning(message)
     if not published:
         warning = stub_version_warning(root)
         if warning:
-            typer.echo(f"ship: warning: {warning}", err=True)
+            terminal.warning(warning)
     reminder = _vite_reminder(root, config)
+    dependencies = dependency_advice(config, root)
+    if dependencies:
+        terminal.table("Suggested application dependencies", ("Service", "Package"), dependencies)
+        if (root / "pyproject.toml").is_file():
+            terminal.note("Add the clients your app uses with `ship uv add PACKAGE`. Use `--dev` for test-only packages.")
+        else:
+            terminal.note("Add the clients your app uses to requirements.txt. Rebuild with `ship up` after changing dependencies.")
+    if reminder or advice:
+        terminal.heading("Application setup")
     if reminder:
-        typer.echo(f"ship: note: {reminder}", err=True)
+        terminal.note(reminder, err=True)
     for item in advice:
-        typer.echo(f"ship: note: {item.message}", err=True)
+        terminal.note(item.message, err=True)
     if published:
-        typer.echo(f"Wrote ship.json and published docker/ship/ (python-ship {__version__}). "
-                   "Run `ship up` to build and start the environment.")
+        terminal.success(f"Wrote ship.json and published docker/ship/ (python-ship {__version__}). "
+                         "Run `ship up` to build and start the environment.")
     else:
-        typer.echo("Updated ship.json and kept your docker/ship/Dockerfile. Run `ship up` to apply the changes.")
+        terminal.success("Updated ship.json and kept your docker/ship/Dockerfile. Run `ship up` to apply the changes.")
     return 0
+
+
+def _show_plan(config: ShipConfig, root: Path, models: dict[str, dict[str, Any]],
+               host_ports: dict[str, dict[str, str]] | None) -> None:
+    rows = [("Project", config.name or root.name), ("Application", f"{config.framework} · {config.app} ({config.app_service})"),
+            ("Runtime", f"Python {config.python} · {config.server or 'automatic server'}")]
+    services = [f"{key} ({config.service_names[key]})" if key in config.service_names else key
+                for key in config.services.values()]
+    services.extend(f"{entry.service} ({config.service_names.get(f'{entry.service}-{entry.name}', entry.name)})"
+                    for entry in config.additional_services)
+    rows.append(("Services", ", ".join(services) or "App only"))
+    for environment, model in models.items():
+        development = environment == "development"
+        values = read_env(root / (".env" if development else ".env.production"))
+        values.update((host_ports or {}).get(environment, {}))
+        ports = available_ports(model["services"], production=not development)
+        published = []
+        for port in ports.values():
+            if port.legacy:
+                value = values.get(port.variable, "")
+                host = value if re.fullmatch(r"(?:(?:\[[0-9a-fA-F:.]+\]|[0-9.]+):)?[0-9]{1,5}", value) else str(port.default_host)
+                published.append(f"{port.id} → {host}")
+        rows.append((f"{environment.capitalize()} ports", ", ".join(published) or "None"))
+    if config.processes:
+        rows.append(("Production processes", ", ".join(config.processes)))
+    if config.external_networks:
+        rows.append(("External networks", ", ".join(config.external_networks)))
+    if config.deploy_commands:
+        rows.append(("Deploy commands", str(len(config.deploy_commands))))
+    terminal.table("Review setup", ("Setting", "Selection"), rows)
+    terminal.note("Writes ship.json, docker/ship/, the launcher, ignore files, and environment settings.")
 

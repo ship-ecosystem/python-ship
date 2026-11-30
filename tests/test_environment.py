@@ -9,6 +9,20 @@ from tests.helpers import ProjectTestCase, captured, no_uv_prompt
 
 
 class EnvironmentTests(ProjectTestCase):
+    def test_init_shows_environment_changes_and_masks_credentials(self):
+        (self.root / ".env").write_text('DB_HOST="old # hostname" # local connection\nDB_PASSWORD=local-test-secret\nUNRELATED=custom-value\n')
+        (self.root / ".env.production").write_text("DB_PASSWORD=production-test-secret\nVITE_PORT=5173\n")
+        self.assertEqual(0, self.init("--database", "postgres", "--frontend", "node"), self.init_output.stderr)
+        output = self.init_output.stdout
+        for text in (".env\n", ".env.example\n", ".env.production\n", "DB_HOST", "postgres", "Updated", "Removed", "******"):
+            self.assertIn(text, output)
+        for secret in ("local-test-secret", "production-test-secret", "custom-value"):
+            self.assertNotIn(secret, output)
+        self.assertIn("DB_HOST=postgres # local connection", (self.root / ".env").read_text())
+        self.assertEqual("local-test-secret", read_env(self.root / ".env")["DB_PASSWORD"])
+        self.assertEqual("production-test-secret", read_env(self.root / ".env.production")["DB_PASSWORD"])
+        self.assertNotIn("VITE_PORT", read_env(self.root / ".env.production"))
+
     def test_templates_explain_defaults_and_keep_local_credentials_and_tools_private(self):
         self.copy_fixture("django_app")
         (self.root / ".env").write_text("PROJECT_TOKEN=local-secret\nVITE_PORT=5180\n")

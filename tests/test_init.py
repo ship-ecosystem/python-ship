@@ -35,6 +35,8 @@ def answers(prompts, confirms=(), service_names=(), port_answers=None, write=Tru
             return write
         if label.startswith("Add a custom") or label.startswith("Run suggested"):
             return False
+        if label.startswith("Add a named service instance") and not confirms:
+            return False
         return confirms.pop(0)
     with patch.dict(os.environ, {"CI": ""}), \
             patch("python_ship.cli.interactive_terminal", return_value=True), \
@@ -46,10 +48,22 @@ def answers(prompts, confirms=(), service_names=(), port_answers=None, write=Tru
 
 
 class NonInteractiveInitTests(ProjectTestCase):
+    def test_suggests_missing_clients_for_primary_and_named_services(self):
+        (self.root / "requirements.txt").write_text("-r shared.txt\n")
+        (self.root / "shared.txt").write_text("psycopg2-binary==2.9.10\n")
+        self.assertEqual(0, self.init("--database", "postgres", "--cache", "redis", "--additional-service", "storage=garage:uploads"),
+                         self.init_output.stderr)
+        guidance = self.init_output.stdout.split("Suggested application dependencies", 1)[1]
+        self.assertIn("redis", guidance)
+        self.assertIn("boto3", guidance)
+        self.assertNotIn("psycopg", guidance)
+        self.assertIn("requirements.txt", guidance)
+
     def test_plain_app_writes_config_stubs_and_ignore_files(self):
         self.assertEqual(0, self.init())
         config = ShipConfig.read(self.root)
-        self.assertEqual(("generic", "main:app", "3.13", "uvicorn"), (config.framework, config.app, config.python, config.server))
+        self.assertEqual(("generic", "main:app", "3.14", "uvicorn"), (config.framework, config.app, config.python, config.server))
+        self.assertEqual({"development": ["app:8000"], "production": ["app:8000"]}, config.port_publishing)
         ship = self.root / "docker/ship"
         dockerfile = (ship / "Dockerfile").read_text()
         for marker in ("ghcr.io/astral-sh/uv:0.13.3", "uv sync --locked --no-dev", "uv pip install -r requirements.txt",
@@ -232,7 +246,7 @@ class InteractiveInitTests(ProjectTestCase):
 
     def test_picks_every_group_and_python(self):
         with answers(["generic", "main:app", "uvicorn", "database, cache, broker, tasks, storage, search, mail, testing, frontend",
-                      "postgres", "2", "None", "celery", "1", "None", "1", "playwright",
+                      "postgres", "redis", "None", "celery", "None", "None", "None", "playwright",
                       "Node.js (npm, Vite HMR)", "3.12"],
                      confirms=[False]):
             code, output = self.run_init()
@@ -245,6 +259,8 @@ class InteractiveInitTests(ProjectTestCase):
         self.assertIn("Select a database", output.stdout)
         self.assertIn("Plain ASGI or WSGI app (no framework)", output.stdout)
         self.assertIn("Select an object storage", output.stdout)
+        database_options = output.stdout.split("Select a database:", 1)[1].split("Select a cache:", 1)[0].strip().splitlines()
+        self.assertTrue(database_options[-1].endswith("None"))
 
     def test_defaults_keep_an_existing_selection(self):
         self.write_config(app="main:app", services={"database": "mysql", "cache": "redis"}, python="3.14")
@@ -308,7 +324,9 @@ class InteractiveInitTests(ProjectTestCase):
         config = ShipConfig.read(self.root)
         self.assertEqual({}, config.services)
         self.assertEqual({"app": "demo-app"}, config.service_names)
-        self.assertEqual({"development": ["demo-app:8000"], "production": []}, config.port_publishing)
+        self.assertEqual({"development": ["demo-app:8000"], "production": ["demo-app:8000"]}, config.port_publishing)
+        self.assertIn("Review setup", output.stdout)
+        self.assertNotIn("Planned ship.json", output.stdout)
 
     def test_port_prompt_reserves_configured_ports_and_writes_only_confirmed_changes(self):
         env = self.root / ".env"
@@ -333,7 +351,7 @@ class InteractiveInitTests(ProjectTestCase):
         self.assertIn('APP_PORT="8500"', (self.root / ".env.production").read_text())
 
     def test_choose_services_reopens_the_full_picker_after_selecting_none(self):
-        with answers(["database", "None", "Choose services", "broker", "RabbitMQ"], confirms=[False]):
+        with answers(["database", "None", "Choose services", "broker", "RabbitMQ"], confirms=[False, False]):
             code, output = self.run_init("--framework", "generic", "--app", "main:app", "--server", "uvicorn", "--python", "3.13")
         self.assertEqual(0, code, output.stderr)
         self.assertEqual(2, output.stdout.count("Select kinds of service:"))
@@ -353,12 +371,13 @@ class InteractiveInitTests(ProjectTestCase):
 
         self.write_config(extensions=["single", "telemetry"])
         extensions = {"python_ship.services": [FakeEntryPoint("single", SingleCache), FakeEntryPoint("telemetry", NamedTelemetry)]}
-        choices = ["Named service instances", "cache", "redis", "reports", "telemetry", "Telemetry cache", "logs"]
+        choices = ["None", "cache", "redis", "reports", "telemetry", "Telemetry cache", "logs"]
         with entry_points_for(extensions), answers(choices, confirms=[True, True, False]):
             code, output = self.run_init("--framework", "generic", "--app", "main:app", "--server", "uvicorn", "--python", "3.13")
         self.assertEqual(0, code, output.stderr)
         self.assertNotIn("Set up this project with just the app?", output.stdout)
         self.assertNotIn("Single-instance cache", output.stdout)
+        self.assertNotIn("Named service instances", output.stdout)
         config = ShipConfig.read(self.root)
         self.assertEqual([AdditionalService("cache", "redis", "reports"), AdditionalService("telemetry", "telemetry-cache", "logs")],
                          config.additional_services)

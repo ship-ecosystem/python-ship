@@ -43,6 +43,7 @@ class ReleaseContractTests(ProjectTestCase):
             self.assertEqual(0, result.returncode, result.stderr + result.stdout)
 
     def test_no_settings_is_valid_without_required_credentials(self):
+        (self.root / ".env.production").unlink()
         config = ShipConfig.read(self.root)
         model, _ = plan_images(self.model(config, production=True), "v1")
         with patch("python_ship.release.subprocess.run", side_effect=fake_release_docker):

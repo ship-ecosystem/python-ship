@@ -1,5 +1,6 @@
 """Actual terminal back/cancel behavior and terminal-mode restoration."""
 import os
+import re
 import subprocess
 import sys
 import time
@@ -10,6 +11,39 @@ from tests.helpers import ProjectTestCase
 
 @unittest.skipUnless(sys.platform == "linux", "PTY verification uses Linux terminal controls")
 class WizardTerminalTests(ProjectTestCase):
+    def test_help_colors_command_names_and_respects_no_color(self):
+        import pty
+
+        for no_color in (False, True):
+            with self.subTest(no_color=no_color):
+                master, slave = pty.openpty()
+                environment = {**os.environ, "TERM": "xterm-256color"}
+                environment.pop("NO_COLOR", None)
+                if no_color:
+                    environment["NO_COLOR"] = "1"
+                try:
+                    subprocess.run([sys.executable, "-m", "python_ship", "--help"], stdout=slave, stderr=slave,
+                                   env=environment, check=True, timeout=10)
+                    os.close(slave)
+                    slave = -1
+                    output = bytearray()
+                    while True:
+                        try:
+                            chunk = os.read(master, 8192)
+                        except OSError as exc:
+                            if exc.errno == 5:  # Linux PTYs report EIO at EOF.
+                                break
+                            raise
+                        if not chunk:
+                            break
+                        output.extend(chunk)
+                    cyan_command = re.search(rb"\x1b\[36m\x1b\[1mcheck\x1b\[0m", output)
+                    self.assertEqual(not no_color, bool(cyan_command))
+                finally:
+                    os.close(master)
+                    if slave != -1:
+                        os.close(slave)
+
     def test_back_and_cancel_restore_terminal_and_write_nothing(self):
         import pty
         import select

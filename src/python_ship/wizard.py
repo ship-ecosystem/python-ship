@@ -1,9 +1,12 @@
 """Stateful terminal prompts with back navigation and a plain numbered fallback."""
 from contextvars import ContextVar
+import os
 import sys
 from typing import Any
 
 import typer
+
+from . import terminal
 
 
 class Back(Exception):
@@ -16,6 +19,7 @@ class Wizard:
         self.answers: list[tuple[str, str, Any]] = []
         self.cursor = 0
         self.defaults: dict[tuple[str, str], Any] = {}
+        self.stages: set[str] = set()
 
     def rewind(self) -> None:
         self.restart_from(max(0, self.cursor - 1))
@@ -35,19 +39,38 @@ class Wizard:
             self.answers = self.answers[:self.cursor]
         if self.rich:
             from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
+            from prompt_toolkit.styles import Style
             import questionary
             bindings = KeyBindings()
             @bindings.add("c-u", eager=True)
             def back(event):
                 event.app.exit(exception=Back())
+            colors = terminal.use_color()
+            accent = "fg:ansicyan " if colors else ""
+            green = "fg:ansigreen " if colors else ""
+            style = Style.from_dict({
+                "qmark": f"noinherit {accent}bold", "question": "noinherit bold", "answer": f"noinherit {green}bold",
+                "pointer": f"noinherit {accent}bold", "highlighted": f"noinherit {accent}bold",
+                "selected": f"noinherit {green}", "instruction": "noinherit dim",
+                "bottom-toolbar": "noinherit", "bottom-toolbar.text": "noinherit dim",
+            })
+            back_hint = " · Ctrl+U Back" if self.cursor else ""
             if kind == "select":
-                question = questionary.select(label, choices=[questionary.Choice(text, value=key) for key, text in (choices or {}).items()], default=default)
+                question = questionary.select(label, choices=[questionary.Choice(text, value=key) for key, text in (choices or {}).items()],
+                                              default=default, style=style, qmark="◆", pointer="›",
+                                              instruction=f"  ↑↓ Move · Enter Choose{back_hint}")
             elif kind == "confirm":
-                question = questionary.confirm(label, default=bool(default))
+                hint = "Y/n" if default else "y/N"
+                question = questionary.confirm(label, default=bool(default), style=style, qmark="◆",
+                                               instruction=f"  [{hint}]{back_hint} ")
             elif kind == "checkbox":
-                question = questionary.checkbox(label, choices=[questionary.Choice(text, value=key, checked=key in default) for key, text in (choices or {}).items()])
+                question = questionary.checkbox(
+                    label, choices=[questionary.Choice(text, value=key, checked=key in default) for key, text in (choices or {}).items()],
+                    style=style, qmark="◆", pointer="›", instruction=f"  ↑↓ Move · Space Toggle · Enter Continue{back_hint}",
+                )
             else:
-                question = questionary.text(label, default=str(default or ""))
+                question = questionary.text(label, default=str(default or ""), style=style, qmark="◆",
+                                            instruction=f"Enter Continue{back_hint}")
             question.application.key_bindings = merge_key_bindings([item for item in [question.application.key_bindings, bindings] if item is not None])
             value = question.unsafe_ask()
         elif kind == "confirm":
@@ -79,4 +102,11 @@ def confirm(label: str, **kwargs: Any) -> bool:
 
 
 def terminal_wizard() -> Wizard:
-    return Wizard(sys.stdin.isatty() and sys.stdout.isatty())
+    return Wizard(sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") != "dumb")
+
+
+def stage(label: str) -> None:
+    session = active.get()
+    if session and label not in session.stages:
+        terminal.heading(label)
+        session.stages.add(label)

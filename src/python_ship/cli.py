@@ -54,6 +54,7 @@ from .production import credential_problems, read_env
 from .release import TAG_PATTERN, assemble_release, destination_for, plan_images, source_metadata
 from .runtime import records, status, wait_for_stack
 from .stubs import asset_problems, production_stub_problem, published_version, stub_problems, stub_version_warning
+from .terminal import command_name
 from .uv import UV_VERSION
 
 OVERRIDE_FILES = (
@@ -79,7 +80,7 @@ class ShipHelpGroup(TyperGroup):
                 continue
             group = getattr(command, "rich_help_panel", None) or "Other commands"
             summary = command.get_short_help_str(max(20, formatter.width - 24))
-            groups.setdefault(group, []).append((name, summary))
+            groups.setdefault(group, []).append((command_name(name), summary))
         for group, rows in groups.items():
             if rows:
                 with formatter.section(group):

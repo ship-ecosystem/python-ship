@@ -124,6 +124,11 @@ works. In scripts and CI, pass everything as options and add
 ship init -n --framework django --app project.asgi:application --database postgres --cache redis
 ```
 
+New projects start with Python 3.14 and publish the app's HTTP port in development
+and production. The terminal wizard lets you change both choices and offers
+named service instances in a separate step. Review the summary before writing
+the files. Use Ctrl+U to return to the previous prompt.
+
 Production is a separate pair of commands, not a flag on `ship up` — see
 [Production releases](#production-releases) for `ship build`/`ship release`.
 
@@ -350,12 +355,9 @@ names match PHP Ship's `ship.json`, so a team using both reads one format:
   [Running more than one project at once](#running-more-than-one-project-at-once).
 - `siloImage` — `"standard"` (default, omitted) or `"distroless"`. See
   [Silo on older CPUs](#silo-on-older-cpus).
-- `publishPorts` — defaults to `false`, so production publishes nothing to
-  the host. A reverse proxy on the project's Docker network reaches the app on
-  port 8000. Set it to `true` only when you intend to expose
-  `${APP_PORT:-8000}`; a Docker-published port bypasses most host firewalls.
-  Production only — development always publishes what it needs, on
-  `127.0.0.1`.
+- `publishPorts` — legacy production publishing setting. Existing projects
+  without `portPublishing` keep their existing policy. New projects use
+  `portPublishing`.
 - `portPublishing` — selects generated host ports independently for development
   and production. It takes precedence over `publishPorts`. Use the Compose
   service name after any rename, followed by the container port. TCP is
@@ -363,7 +365,7 @@ names match PHP Ship's `ship.json`, so a team using both reads one format:
   all endpoints internal. Development binds to `127.0.0.1`.
 
   ```json
-  "portPublishing": {"development": ["app:8000"], "production": []}
+  "portPublishing": {"development": ["app:8000"], "production": ["app:8000"]}
   ```
 
   The interactive wizard lets you choose these endpoints and their host port
@@ -432,11 +434,11 @@ current selection, so pressing Enter keeps it. Settings such as `publishPorts`,
 `ship.json`. It reads the old file leniently, so one invalid field doesn't
 discard the rest.
 
-Init groups new settings in `.env`, `.env.example` and `.env.production`
-and reports the keys it adds or updates. It leaves application credentials
-blank in the example and production templates and omits development-only
-tool settings from the production template. Existing user values stay in
-place unless you explicitly choose a new host port.
+Init shows a table for each environment file with its values and changes.
+It masks credentials and custom values in the output, leaves new credential
+placeholders blank in templates, and updates the connection settings that
+Ship controls. It also suggests client packages missing from your dependency
+manifest for the services you selected.
 
 Re-running `ship init` keeps your `docker/ship/Dockerfile`. Use `ship init --force`
 to replace it with the version matching the installed package. Ship records the
@@ -878,8 +880,9 @@ Every published port has a variable, read from your shell or the project's
 APP_PORT=8001 VITE_PORT=5174 ship up
 ```
 
-Every one binds to `127.0.0.1` in development. Production publishes nothing
-unless `publishPorts` is set, and then only the app on `${APP_PORT:-8000}`.
+Development bindings use `127.0.0.1`. In new production configurations,
+Ship publishes the app on `${APP_PORT:-8000}`. Set `portPublishing.production`
+to `[]` when the app should be reachable only from the Docker network.
 
 ## Customizing the stack
 

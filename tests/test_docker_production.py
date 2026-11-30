@@ -124,7 +124,8 @@ class ProductionDockerTests(DockerProjectTestCase):
 
     def test_security_floor_rejects_a_stale_base_image(self):
         self.assertEqual(0, self.init("--app", "main:app"))
-        with patch.dict("python_ship.security.MINIMUM_PATCHED", {"3.13": "3.13.999"}), captured() as output:
+        branch = ShipConfig.read(self.root).python
+        with patch.dict("python_ship.security.MINIMUM_PATCHED", {branch: f"{branch}.999"}), captured() as output:
             self.assertEqual(1, self.ship("build"))
         self.assertIn("Building the production images failed", output.stderr)
 

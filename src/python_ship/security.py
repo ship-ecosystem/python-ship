@@ -28,6 +28,7 @@ MINIMUM_PATCHED = {
 }
 
 DEFAULT_PYTHON = "3.13"
+NEW_PROJECT_PYTHON = "3.14"
 
 _VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 

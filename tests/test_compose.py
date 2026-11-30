@@ -195,8 +195,11 @@ class DevelopmentModelTests(ProjectTestCase):
         config = ShipConfig(app="main:app", services={"testing": "playwright"}, processes={"worker": "sleep 1"})
         development = self.model(config)
         self.assertEqual(["ship-app.test"], development["services"]["app"]["networks"]["default"]["aliases"])
+        self.assertEqual("1", development["services"]["app"]["build"]["args"]["SHIP_PLAYWRIGHT"])
         self.assertNotIn("worker", development["services"])
-        self.assertNotIn("networks", self.model(config, production=True)["services"]["app"])
+        production = self.model(config, production=True)["services"]["app"]
+        self.assertNotIn("networks", production)
+        self.assertNotIn("SHIP_PLAYWRIGHT", production["build"]["args"])
 
     def test_processes_share_the_app_image_and_escape_dollars(self):
         config = ShipConfig(app="main:app", processes={"worker": "python worker.py --queue $QUEUE", "beat": ["python", "beat.py", "$HOME"]})

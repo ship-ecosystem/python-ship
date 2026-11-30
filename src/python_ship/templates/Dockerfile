@@ -64,4 +64,11 @@ USER 10001:10001
 EXPOSE 8000
 
 FROM builder AS development
+ARG SHIP_PLAYWRIGHT=0
+# The Python Playwright package bundles a Node driver that links to libatomic.
+RUN if [ "$SHIP_PLAYWRIGHT" = "1" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends libatomic1 \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
 EXPOSE 8000

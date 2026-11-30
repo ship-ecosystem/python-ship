@@ -385,7 +385,7 @@ class PlaywrightService:
             "healthcheck": _healthcheck(
                 ["CMD", "node", "-e", probe], interval="10s", timeout="5s", retries=12, start_period="30s",
             ),
-        }}
+        }, "app": {"build": {"args": {"SHIP_PLAYWRIGHT": "1"}}}}
 
     def app_environment(self, context: ServiceContext) -> dict[str, str]:
         return {

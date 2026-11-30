@@ -7,24 +7,32 @@ adapter's console commands such as Django's `manage`).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-from typing import Annotated, Any, NoReturn
+from tempfile import TemporaryDirectory
+from typing import Annotated, Any, NoReturn, cast
+from uuid import uuid4
 
 import typer
+from typer.core import TyperGroup
 
 from . import __version__
 from .build_environment import build_problems
-from .capabilities import release_description, required_setting_problems
+from .capabilities import release_description, required_setting_problems, setup_advice
 from .compose import (
     adapter_problems,
     build_compose,
+    compose_path,
+    host_user,
+    render,
     resolve_selections,
     selection_problems,
     server_for,
@@ -51,10 +59,29 @@ OVERRIDE_FILES = (
 )
 PROXY_CONTEXT = {"allow_extra_args": True, "ignore_unknown_options": True, "help_option_names": []}
 UV_STATEFUL = {"sync", "run", "pip", "python", "tool", "venv"}
+FRONTEND_SETUP = {"add", "ci", "dedupe", "init", "install", "remove", "rm", "uninstall", "up", "update", "upgrade"}
 
 _raw_argv: ContextVar[list[str] | None] = ContextVar("ship_raw_argv", default=None)
 _project_root: ContextVar[Path | None] = ContextVar("ship_project_root", default=None)
 _verbose_builds: ContextVar[bool] = ContextVar("ship_verbose_builds", default=False)
+
+
+class ShipHelpGroup(TyperGroup):
+    def format_commands(self, ctx: Any, formatter: Any) -> None:
+        groups: dict[str, list[tuple[str, str]]] = {
+            group: [] for group in ("Project setup", "Development", "Troubleshooting", "Production", "Command-line tools")
+        }
+        for name in self.list_commands(ctx):
+            command = self.get_command(ctx, name)
+            if command is None or command.hidden:
+                continue
+            group = getattr(command, "rich_help_panel", None) or "Other commands"
+            summary = command.get_short_help_str(max(20, formatter.width - 24))
+            groups.setdefault(group, []).append((name, summary))
+        for group, rows in groups.items():
+            if rows:
+                with formatter.section(group):
+                    formatter.write_dl(rows)
 
 
 # Helpers ----------------------------------------------------------------------------------------
@@ -100,13 +127,119 @@ def override_file(project: Path) -> Path | None:
 
 def compose_prefix(project: Path, config: ShipConfig) -> list[str]:
     """The `docker compose` prefix every development command shares, with the override file applied."""
-    path = write_compose(config, project)
+    return _compose_args(project, write_compose(config, project))
+
+
+def _compose_args(project: Path, path: Path) -> list[str]:
     require_docker()
     prefix = ["docker", "compose", "--project-directory", str(project), "-f", str(path)]
     override = override_file(project)
     if override is not None:
         prefix += ["-f", str(override)]
     return prefix
+
+
+def existing_compose_prefix(project: Path) -> list[str]:
+    path = compose_path(project)
+    if not path.is_file():
+        fail("The development Compose file is missing; run `ship up` first.")
+    return _compose_args(project, path)
+
+
+def service_running(project: Path, service: str) -> bool:
+    if not compose_path(project).is_file():
+        return False
+    command = existing_compose_prefix(project) + ["ps", "--services", "--status", "running"]
+    result = subprocess.run(command, cwd=project, capture_output=True, text=True, check=False)
+    if result.returncode:
+        fail(f"Could not inspect the development stack: {result.stderr.strip()}")
+    return service in result.stdout.splitlines()
+
+
+@contextmanager
+def temporary_compose(project: Path, config: ShipConfig) -> Iterator[list[str]]:
+    problems = stub_problems(project, config)
+    if problems:
+        fail(" ".join(problems))
+    model = build_compose(config, project, direct_bind=True)
+    with TemporaryDirectory(prefix="ship-setup-") as directory:
+        path = Path(directory) / "compose.json"
+        path.write_text(render(model), encoding="utf-8")
+        yield _compose_args(project, path)
+
+
+def _split_run_args(arguments: list[str]) -> tuple[list[str], list[str]]:
+    environment = []
+    while arguments and (arguments[0] in ("-e", "--env") or arguments[0].startswith("--env=")):
+        option, *arguments = arguments
+        if option.startswith("--env="):
+            value = option.split("=", 1)[1]
+        elif arguments:
+            value, *arguments = arguments
+        else:
+            fail("ship run --env expects NAME=value before the command.")
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", value):
+            fail("ship run --env expects NAME=value before the command.")
+        environment += ["--env", value]
+    if arguments[:1] == ["--"]:
+        arguments = arguments[1:]
+    if not arguments or not arguments[0] or arguments[0].startswith("-"):
+        fail("Usage: ship run [--env NAME=value] [--] COMMAND [ARGS...].")
+    return environment, arguments
+
+
+def development_run(project: Path, config: ShipConfig, service: str, command: list[str], environment: list[str]) -> int:
+    with temporary_compose(project, config) as prefix:
+        code = _build_development_service(prefix, project, service)
+        if code:
+            return code
+        name = f"ship-run-{uuid4().hex}"
+        user = host_user(replace(config, host_user=True), direct_bind=True) if service == config.app_service else None
+        identity = ["--user", user, "--env", "HOME=/tmp"] if user else []
+        terminal = [] if interactive_terminal() else ["-T"]
+        arguments = ["run", "--rm", "--no-deps", *run_pull_args(prefix, project, service), "--name", name,
+                     "--entrypoint", "/bin/sh", *terminal, *identity, *environment]
+        result = None
+        try:
+            result = run(prefix + arguments + [service, "-c", 'exec "$@"', "ship-run", *command], project)
+            return result
+        finally:
+            if result != 0:
+                _remove_setup_container(project, name)
+
+
+def _build_development_service(prefix: list[str], project: Path, service: str) -> int:
+    return build_images(prefix + ["--progress", "plain", "build", service], project,
+                        f"Building the development image for {service}…", verbose=_verbose_builds.get())
+
+
+def _remove_setup_container(project: Path, name: str) -> None:
+    try:
+        subprocess.run(["docker", "rm", "--force", "--volumes", name], cwd=project,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    except OSError:
+        pass
+
+
+@contextmanager
+def frontend_setup_session(project: Path, config: ShipConfig, service: str) -> Iterator[Callable[[list[str]], int]]:
+    if service_running(project, service):
+        prefix = existing_compose_prefix(project)
+        yield lambda arguments: run(prefix + ["exec", "-T", service, *arguments], project)
+        return
+    with temporary_compose(project, config) as prefix:
+        code = _build_development_service(prefix, project, service)
+        if code:
+            raise typer.Exit(code)
+        name = f"ship-run-{uuid4().hex}"
+        try:
+            code = run(prefix + ["run", "--detach", "--rm", "--no-deps", *run_pull_args(prefix, project, service),
+                                 "--name", name, "--entrypoint", "sleep", service, "infinity"], project)
+            if code:
+                raise typer.Exit(code)
+            yield lambda arguments: run(["docker", "exec", name, *arguments], project)
+        finally:
+            _remove_setup_container(project, name)
 
 
 def application_argv(config: ShipConfig, service: str, arguments: list[str]) -> list[str]:
@@ -223,6 +356,7 @@ def version_callback(value: bool) -> None:
 
 def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Typer:
     app = typer.Typer(
+        cls=ShipHelpGroup,
         help="Docker development environments and portable releases for Python web apps.",
         no_args_is_help=True,
         add_completion=True,
@@ -244,7 +378,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             _project_root.set(project_directory.resolve())
         _verbose_builds.set(verbose)
 
-    @app.command("init")
+    @app.command("init", rich_help_panel="Project setup")
     def init_command(
         name: Annotated[str | None, typer.Option("--name", help="Stable application and release identity.")] = None,
         additional_service: Annotated[list[str] | None, typer.Option("--additional-service", help="GROUP=PROVIDER:NAME; repeatable.")] = None,
@@ -254,7 +388,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         network: Annotated[list[str] | None, typer.Option("--network", help="External network; repeatable.")] = None,
         no_network: Annotated[bool, typer.Option("--no-network")] = False,
         deploy_command: Annotated[list[str] | None, typer.Option("--deploy-command")] = None,
-        broadcasting: Annotated[str | None, typer.Option(help="Real-time server (centrifugo), or none.")] = None,
+        broadcasting: Annotated[str | None, typer.Option(help="Real-time server (centrifugo or mercure), or none.")] = None,
         app_target: Annotated[str | None, typer.Option("--app", help="App import target, such as main:app.")] = None,
         framework: Annotated[str | None, typer.Option(help="Framework adapter: generic, django, fastapi, flask, or an extension.")] = None,
         server: Annotated[str | None, typer.Option(help="Web server: uvicorn, hypercorn, granian (ASGI); gunicorn, granian (WSGI); or an extension. Defaults to the one recommended for the app.")] = None,
@@ -287,12 +421,12 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         )
         return execute(lambda: run_init(root(), options))
 
-    @app.command("up")
+    @app.command("up", rich_help_panel="Development")
     def up_command() -> int:
         """Generate ship/docker-compose.generated.yml and start the development stack."""
         return execute(up)
 
-    @app.command("down")
+    @app.command("down", rich_help_panel="Development")
     def down_command(
         volumes: Annotated[bool, typer.Option("--volumes", "-v", help="Also delete named volumes (database and storage data).")] = False,
     ) -> int:
@@ -305,7 +439,26 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return run(prefix + ["down", *(["--volumes"] if volumes else [])], project)
         return execute(action)
 
-    @app.command("exec", context_settings=PROXY_CONTEXT)
+    @app.command("ps", context_settings=PROXY_CONTEXT, rich_help_panel="Development")
+    def ps_command(ctx: typer.Context) -> int:
+        """Show development containers and published ports. Compose filters pass through."""
+        return execute(lambda: run(existing_compose_prefix(root()) + ["ps", "--all", *proxy_tail("ps", 1)], root()))
+
+    @app.command("run", context_settings=PROXY_CONTEXT, rich_help_panel="Development",
+                 options_metavar="[--env NAME=value] [--] COMMAND [ARGS]...")
+    def run_command(ctx: typer.Context) -> int:
+        """Run COMMAND in a disposable development app container, with optional --env NAME=value before COMMAND."""
+        def action() -> int:
+            environment, command = _split_run_args(proxy_tail("run", 1))
+            project = root()
+            config = read_config(project)
+            service = config.app_service
+            if command[0] in ("npm", "pnpm", "yarn"):
+                service = frontend_service(config, project, command[0])
+            return development_run(project, config, service, command, environment)
+        return execute(action)
+
+    @app.command("exec", context_settings=PROXY_CONTEXT, rich_help_panel="Development")
     def exec_command(ctx: typer.Context, service: Annotated[str, typer.Argument(help="Compose service name.")]) -> int:
         """Run a command in a running service; every following argument is passed through."""
         def action() -> int:
@@ -318,7 +471,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return run(prefix + ["exec", *tty_flags(), service, *application_argv(config, service, arguments)], project)
         return execute(action)
 
-    @app.command("shell")
+    @app.command("shell", rich_help_panel="Development")
     def shell_command(service: Annotated[str | None, typer.Argument(help="Compose service name; defaults to the app.")] = None) -> int:
         """Open an interactive shell (sh) in a running service."""
         def action() -> int:
@@ -328,7 +481,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return run(prefix + ["exec", *tty_flags(), service or config.app_service, *application_argv(config, service or config.app_service, ["sh"])], project)
         return execute(action)
 
-    @app.command("logs")
+    @app.command("logs", rich_help_panel="Development")
     def logs_command(
         service: Annotated[str | None, typer.Argument(help="Compose service name; all services when omitted.")] = None,
         follow: Annotated[bool, typer.Option("--follow", "-f", help="Stream new log output.")] = False,
@@ -340,14 +493,15 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return run(prefix + ["logs", *(["--follow"] if follow else []), *([service] if service else [])], project)
         return execute(action)
 
-    @app.command("db")
+    @app.command("db", rich_help_panel="Development")
     def db_command(instance: Annotated[str | None, typer.Argument(help="Name of an additionalServices database; the default database when omitted.")] = None) -> int:
         """Open a database's interactive client, using credentials from its own container."""
         return execute(lambda: database_shell(instance))
 
-    @app.command("config:test")
+    @app.command("config:test", hidden=True)
+    @app.command("check", rich_help_panel="Troubleshooting", short_help="[config:test] Validate settings without Docker.")
     def config_test_command() -> int:
-        """Validate ship.json, ship/ and both Compose models without starting Docker."""
+        """Validate settings and Compose models without Docker (alias: config:test)."""
         def action() -> int:
             project = root()
             problems = config_problems(project)
@@ -365,7 +519,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return 0
         return execute(action)
 
-    @app.command("build")
+    @app.command("build", rich_help_panel="Production")
     def build_command() -> int:
         """Build every project-owned production image, tagged locally."""
         def action() -> int:
@@ -376,7 +530,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return 0
         return execute(action)
 
-    @app.command("release")
+    @app.command("release", rich_help_panel="Production")
     def release_command(
         tag: Annotated[str | None, typer.Option("--tag", help="Release tag, such as 1.2.0.")] = None,
         force: Annotated[bool, typer.Option("--force", help="Explicitly replace an existing release.")] = False,
@@ -403,7 +557,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return 0
         return execute(action)
 
-    @app.command("doctor")
+    @app.command("doctor", rich_help_panel="Troubleshooting")
     def doctor_command() -> int:
         """Report versions, stub freshness and the state and health of every container."""
         return execute(doctor)
@@ -411,28 +565,25 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
     def frontend_proxy(tool: str) -> int:
         project = root()
         config = read_config(project)
-        registry = load_extensions(config)
-        nodes = [item for item in resolve_selections(config, registry) if item.service.key == "node"]
-        if len(nodes) != 1:
-            fail(f"ship {tool} requires the Node frontend service; select it with ship init --frontend node.")
-        manager = inspect_manager(project)
-        if manager.name != tool:
-            fail(f"This project uses {manager.name}; use ship {manager.name} or ship package-manager.")
-        return run(compose_prefix(project, config) + ["exec", *tty_flags(), nodes[0].service_name, tool, *proxy_tail(tool, 1)], project)
+        service = frontend_service(config, project, tool)
+        arguments = proxy_tail(tool, 1)
+        if arguments and arguments[0] in FRONTEND_SETUP and not service_running(project, service):
+            return development_run(project, config, service, [tool, *arguments], [])
+        return run(compose_prefix(project, config) + ["exec", *tty_flags(), service, tool, *arguments], project)
 
-    @app.command("npm", context_settings=PROXY_CONTEXT)
+    @app.command("npm", context_settings=PROXY_CONTEXT, rich_help_panel="Development", help="Run npm with the project’s Node service.")
     def npm_command(ctx: typer.Context) -> int:
         return execute(lambda: frontend_proxy("npm"))
 
-    @app.command("pnpm", context_settings=PROXY_CONTEXT)
+    @app.command("pnpm", context_settings=PROXY_CONTEXT, rich_help_panel="Development", help="Run pnpm with the project’s Node service.")
     def pnpm_command(ctx: typer.Context) -> int:
         return execute(lambda: frontend_proxy("pnpm"))
 
-    @app.command("yarn", context_settings=PROXY_CONTEXT)
+    @app.command("yarn", context_settings=PROXY_CONTEXT, rich_help_panel="Development", help="Run Yarn with the project’s Node service.")
     def yarn_command(ctx: typer.Context) -> int:
         return execute(lambda: frontend_proxy("yarn"))
 
-    @app.command("package-manager")
+    @app.command("package-manager", rich_help_panel="Project setup", help="Switch the frontend package manager and reinstall dependencies.")
     def package_manager_command(
         tool: Annotated[str, typer.Argument(help="npm, pnpm or yarn, optionally @EXACT_VERSION.")],
         yes: Annotated[bool, typer.Option("--yes", "-y", help="Confirm lockfile and dependency replacement.")] = False,
@@ -444,9 +595,9 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
                 fail("Select the Node frontend service before switching package managers.")
             if not yes and (not interactive_terminal() or not typer.confirm("Replace frontend lockfiles and reinstall dependencies?", default=False)):
                 fail("Switch cancelled; pass --yes to confirm in automation.")
-            prefix = compose_prefix(project, config)
             node = config.service_names.get("node", "node")
-            switch_manager(project, tool, lambda argv: run(prefix + ["exec", "-T", node, *argv], project))
+            with frontend_setup_session(project, config, node) as run_on_node:
+                switch_manager(project, tool, run_on_node)
             # Only the generated frontend image changes; preserve the application Dockerfile.
             from .package_managers import node_dockerfile
             (project / "ship/node/Dockerfile").write_text(node_dockerfile(project, config.node))
@@ -454,7 +605,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return 0
         return execute(action)
 
-    @app.command("test", context_settings=PROXY_CONTEXT)
+    @app.command("test", context_settings=PROXY_CONTEXT, rich_help_panel="Development", help="Run the selected browser testing workflow.")
     def test_command(ctx: typer.Context) -> int:
         def action() -> int:
             project = root()
@@ -477,16 +628,42 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return run(prefix + ["exec", *tty_flags(), config.app_service, *application_argv(config, config.app_service, ["python", "-m", "pytest", *arguments])], project)
         return execute(action)
 
-    @app.command("uv", context_settings=PROXY_CONTEXT)
+    @app.command("uv", context_settings=PROXY_CONTEXT, rich_help_panel="Development")
     def uv_command(ctx: typer.Context) -> int:
         """Run uv dependency commands (add, remove, lock, tree, ...) in a temporary container."""
         return execute(lambda: uv(proxy_tail("uv", 1)))
 
+    @app.command("help", rich_help_panel="Command-line tools")
+    def help_command(ctx: typer.Context, command: Annotated[str | None, typer.Argument(help="Command name.")] = None) -> int:
+        """List all commands or show help for one command."""
+        parent = ctx.find_root()
+        if command is None:
+            typer.echo(parent.get_help())
+            return 0
+        selected = cast(TyperGroup, parent.command).get_command(parent, command)
+        if selected is None:
+            typer.echo(f"ship: No such command {command!r}.", err=True)
+            return 2
+        with selected.make_context(command, [], parent=parent, resilient_parsing=True) as child:
+            typer.echo(selected.get_help(child))
+        return 0
+
     for name, command_prefix in (adapter_commands or {}).items():
-        app.command(name, context_settings=PROXY_CONTEXT, help=f"Run `{' '.join(command_prefix)}` in the app container; arguments pass through.")(
+        app.command(name, context_settings=PROXY_CONTEXT, rich_help_panel="Development",
+                    help=f"Run `{' '.join(command_prefix)}` in the app container; arguments pass through.")(
             _adapter_command(name, command_prefix)
         )
     return app
+
+
+def frontend_service(config: ShipConfig, project: Path, tool: str) -> str:
+    nodes = [item for item in resolve_selections(config, load_extensions(config)) if item.service.key == "node"]
+    if len(nodes) != 1:
+        fail(f"ship {tool} requires the Node frontend service; select it with ship init --frontend node.")
+    manager = inspect_manager(project)
+    if manager.name != tool:
+        fail(f"This project uses {manager.name}; use ship {manager.name} or ship package-manager.")
+    return nodes[0].service_name
 
 
 def _adapter_command(name: str, command_prefix: list[str]) -> Callable[[typer.Context], int]:
@@ -510,6 +687,9 @@ def up() -> int:
     warning = stub_version_warning(project)
     if warning:
         warn(warning)
+    for item in setup_advice(config, project):
+        if item.before_up:
+            warn(item.message)
     prefix = compose_prefix(project, config)
     # A session left by an earlier container must go before Compose recreates it.
     stop_mutagen(project, required=mutagen_enabled())
@@ -607,15 +787,7 @@ def doctor() -> int:
     warning = stub_version_warning(project)
     if warning:
         warn(warning)
-    require_docker()
-    from .compose import compose_path
-    path = compose_path(project)
-    if not path.is_file():
-        fail("The development Compose file is missing; run ship up first.")
-    prefix = ["docker", "compose", "--project-directory", str(project), "-f", str(path)]
-    override = override_file(project)
-    if override:
-        prefix += ["-f", str(override)]
+    prefix = existing_compose_prefix(project)
     result = subprocess.run(prefix + ["ps", "--all", "--format", "json"], cwd=project, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         fail(f"Could not inspect Docker Compose: {result.stderr.strip()}. Check that Docker is running.")
@@ -625,8 +797,11 @@ def doctor() -> int:
     for name, service in model["services"].items():
         record = found.get(name, {})
         health = record.get("Health")
+        ports = [f"{port.get('URL') or '*'}:{port['PublishedPort']} → {port.get('TargetPort')}/{port.get('Protocol', 'tcp')}"
+                 for port in record.get("Publishers") or [] if port.get("PublishedPort")]
         typer.echo(f"{name}: {service.get('image', 'built from ' + service.get('build', {}).get('dockerfile', 'a Dockerfile'))}; "
-                   f"{record.get('State', 'missing')}" + (f"; health {health}" if health else ""))
+                   f"{record.get('State', 'missing')}" + (f"; health {health}" if health else "")
+                   + (f"; {', '.join(ports)}" if ports else ""))
     if fatal or pending:
         for problem in (*fatal, *pending):
             typer.echo(f"ship: {problem}", err=True)

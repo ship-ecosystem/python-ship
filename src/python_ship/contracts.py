@@ -49,6 +49,14 @@ class ShipEnvironment(StrEnum):
 
 
 @dataclass(frozen=True)
+class SetupAdvice:
+    """Framework setup instructions, optionally repeated before the first startup."""
+
+    message: str
+    before_up: bool = False
+
+
+@dataclass(frozen=True)
 class ServiceContext:
     """Everything a service needs to build its fragment for one selection.
 

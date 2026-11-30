@@ -126,7 +126,7 @@ def switch_manager(root: Path, value: str, run: Callable[[list[str]], int]) -> N
             run(["rm", "-rf", backup])
             raise ConfigError("Dependency installation failed; project configuration, locks and dependencies were restored.")
         run(["rm", "-rf", backup])
-    except Exception:
+    except (Exception, KeyboardInterrupt):
         for name, content in before.items():
             if content is None:
                 (root / name).unlink(missing_ok=True)

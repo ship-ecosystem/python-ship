@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from .config import ConfigError, ShipConfig, http_problem, process_problem
-from .contracts import ShipEnvironment
+from .contracts import SetupAdvice, ShipEnvironment
 from .production import DEVELOPMENT_DEFAULTS, read_env
 
 
@@ -32,6 +32,19 @@ def environment_defaults(adapter: Any, config: ShipConfig, root: Path, environme
     if not isinstance(result, dict) or any(not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
                                            or not isinstance(value, str) for key, value in result.items()):
         raise ConfigError(f"Adapter {adapter.key!r} environment defaults must map variable names to strings.")
+    return result
+
+
+def setup_advice(config: ShipConfig, root: Path) -> list[SetupAdvice]:
+    from .plugins import load_extensions
+
+    adapter = load_extensions(config).adapter(config)
+    hook = getattr(adapter, "setup_advice", None)
+    if hook is None:
+        return []
+    result = hook(config, root)
+    if not isinstance(result, list) or any(not isinstance(item, SetupAdvice) or not item.message.strip() for item in result):
+        raise ConfigError(f"Adapter {adapter.key!r} setup advice must be a list of nonempty SetupAdvice entries.")
     return result
 
 

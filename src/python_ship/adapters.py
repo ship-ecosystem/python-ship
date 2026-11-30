@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from .config import ShipConfig
-from .contracts import Interface, ShipEnvironment
+from .contracts import Interface, SetupAdvice, ShipEnvironment
 
 TARGET = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\(\))?")
 # Directories never searched when detecting a project's app module.
@@ -104,6 +104,11 @@ def callable_interface(project_root: Path, target: str) -> Interface | None:
     return None
 
 
+def _declares_celery(root: Path) -> bool:
+    return any(path.is_file() and re.search(r"\bcelery\b", path.read_text(encoding="utf-8"), re.I)
+               for path in (root / "pyproject.toml", root / "requirements.txt"))
+
+
 class PythonCapabilities:
     """Optional metadata and process suggestions, requiring actual project evidence."""
 
@@ -134,14 +139,18 @@ class PythonCapabilities:
         return {"health": None, "urlSetting": None, "requiredEnv": sorted(set(required))}
 
     def suggest_processes(self, config: ShipConfig, root: Path) -> dict:
-        manifests = [root / "pyproject.toml", root / "requirements.txt"]
-        if not any(path.is_file() and re.search(r"\bcelery\b", path.read_text(encoding="utf-8"), re.I) for path in manifests):
+        if not _declares_celery(root):
             return {}
         # The app supplies its Celery instance; the environment remains authoritative.
         suggestions = {"celery-beat": "celery -A \"$CELERY_APP\" beat --loglevel=info --schedule=/tmp/celerybeat-schedule"}
         if config.services.get("tasks") != "celery":
             suggestions["celery-worker"] = "celery -A \"$CELERY_APP\" worker --loglevel=info"
         return suggestions
+
+    def setup_advice(self, config: ShipConfig, root: Path) -> list[SetupAdvice]:
+        if config.services.get("tasks") == "celery" and not _declares_celery(root):
+            return [SetupAdvice("Declare Celery in your project dependencies and set CELERY_APP before starting the worker.", before_up=True)]
+        return []
 
 
 class GenericAdapter(PythonCapabilities):
@@ -196,6 +205,12 @@ class DjangoAdapter(PythonCapabilities):
             if found:
                 return {"DJANGO_SETTINGS_MODULE": found[1]}
         return {}
+
+    def setup_advice(self, config: ShipConfig, root: Path) -> list[SetupAdvice]:
+        advice = super().setup_advice(config, root)
+        if config.services.get("database"):
+            advice.append(SetupAdvice("Configure Django DATABASES from the DB_* settings, then run `ship manage migrate` after `ship up`."))
+        return advice
 
     def default_app(self, project_root: Path) -> str | None:
         manage = project_root / "manage.py"

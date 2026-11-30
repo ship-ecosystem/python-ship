@@ -225,7 +225,7 @@ def adapter_problems(config: ShipConfig, root: Path, registry: Registry) -> list
 
 
 def build_compose(config: ShipConfig, project_root: Path, *, production: bool = False,
-                  registry: Registry | None = None) -> dict[str, Any]:
+                  registry: Registry | None = None, direct_bind: bool = False) -> dict[str, Any]:
     environment = ShipEnvironment.PRODUCTION if production else ShipEnvironment.DEVELOPMENT
     registry = registry or load_extensions(config)
     problems = adapter_problems(config, project_root, registry)
@@ -269,7 +269,7 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
         app["ports"] = ["127.0.0.1:${APP_PORT:-8000}:8000"]
         # Lets a debugger in the container (debugpy) reach the IDE on the host.
         app["extra_hosts"] = ["host.docker.internal:host-gateway"]
-        user = host_user(config)
+        user = host_user(config, direct_bind=direct_bind)
         if user:
             app["user"] = user
 
@@ -448,7 +448,7 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
         # Every container that sees the project at /app (the app, its processes, Node for Vite).
         synced = [service_name for service_name, model in services.items() if PROJECT_MOUNT in model.get("volumes", [])]
         compose["x-ship"]["sync_services"] = synced
-        if mutagen_enabled():
+        if mutagen_enabled() and not direct_bind:
             for service_name in synced:
                 mounts = [mount for mount in services[service_name]["volumes"] if mount != PROJECT_MOUNT]
                 if mounts:
@@ -472,9 +472,9 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
     return compose
 
 
-def host_user(config: ShipConfig) -> str | None:
+def host_user(config: ShipConfig, *, direct_bind: bool = False) -> str | None:
     """The host UID:GID the development app runs as, or None where it doesn't apply."""
-    if not config.host_user or mutagen_enabled() or not sys.platform.startswith("linux"):
+    if not config.host_user or (mutagen_enabled() and not direct_bind) or not sys.platform.startswith("linux"):
         return None
     getuid = getattr(os, "getuid", None)
     getgid = getattr(os, "getgid", None)

@@ -12,7 +12,7 @@ from typing import Any
 import typer
 
 from . import __version__, wizard
-from .capabilities import process_suggestions
+from .capabilities import process_suggestions, setup_advice
 from .compose import app_interface, build_compose, project_name
 from .config import (
     INSTANCE_NAME,
@@ -593,6 +593,7 @@ def _run_init(root: Path, options: InitOptions) -> int:
     # Validate the complete model before writing any project file.
     build_compose(config, root)
     build_compose(config, root, production=True)
+    advice = setup_advice(config, root)
     for problem in (server_stub_problem(root, config), asset_stub_problem(root, config)):
         if problem and dockerfile.exists() and not options.force:
             raise ConfigError(problem)
@@ -621,6 +622,8 @@ def _run_init(root: Path, options: InitOptions) -> int:
     reminder = _vite_reminder(root, config)
     if reminder:
         typer.echo(f"ship: note: {reminder}", err=True)
+    for item in advice:
+        typer.echo(f"ship: note: {item.message}", err=True)
     if published:
         typer.echo(f"Wrote ship.json and published the ship/ directory (python-ship {__version__}). "
                    "Run `ship up` to build and start the environment.")

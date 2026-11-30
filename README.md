@@ -135,25 +135,33 @@ Production is a separate pair of commands, not a flag on `ship up` — see
 | `ship build` | Builds every project-owned production image, tagged locally. Needs `.env.production` as soon as a selected service has a required credential. See [Production releases](#production-releases). |
 | `ship release --tag <tag> [--force] [--no-env]` | Builds the same images (re-tagged) and assembles the portable release under `dist/ship/<tag>/`. |
 | `ship down [--volumes]` | `docker compose down`. `--volumes` also deletes named volumes (database and storage data — use with care). |
+| `ship ps [OPTIONS] [SERVICE...]` | Shows development containers, including stopped ones, and their published ports. Passes filters and formatting options to Compose. |
+| `ship run [--env NAME=value] [--] COMMAND [ARGS...]` | Runs a setup command in a disposable development container with the project bind-mounted. Works before `ship up`. |
 | `ship exec <service> <cmd...>` | Runs a command inside a running service. The generic escape hatch every shortcut below wraps. |
 | `ship shell [service]` | Opens a shell (`sh`) in a service; defaults to the app. |
 | `ship logs [service] [-f]` | Shows logs for one service, or all of them. `-f`/`--follow` streams. |
 | `ship db [instance]` | Opens the database's client (`psql`/`mysql`/`mariadb`/`mongosh`/`sqlcmd`) with credentials from its own container. Name one of `additionalServices`' databases to open that instance instead. |
-| `ship config:test` | Validates `ship.json`, `ship/`, both Compose models, and production credentials in `.env.production` — without Docker. Reports every problem it finds in one pass. |
+| `ship check` | Validates `ship.json`, generated files, both Compose models, and production credentials in `.env.production` without Docker. `ship config:test` is an alias. |
 | `ship doctor` | Shows the installed and published versions and the state and health of every container, with a recovery hint for anything that crashed. |
 | `ship uv <args...>` | Runs uv dependency commands (`add`, `remove`, `lock`, `tree`, ...) in a temporary container with the project's Python. See [Dependencies](#dependencies-and-ship-uv). |
 | `ship npm/pnpm/yarn <args...>` | Runs the selected, exactly pinned tool in the Node frontend service. The manifest and lockfile remain authoritative. |
-| `ship package-manager TOOL[@VERSION] [--yes]` | Switches the frontend tool in its running container, records the pin and reinstalls; restores recorded files and dependencies after installation failure. Rebuild with `ship up`. |
+| `ship package-manager TOOL[@VERSION] [--yes]` | Switches the frontend tool, records the pin and reinstalls. Uses a disposable Node container before the stack starts. Restores recorded files and dependencies after installation failure. |
 | `ship test [-- ARGS...]` | Runs Cypress on demand, or Python pytest against the selected Selenium/Playwright service. Install/configure the application's test client first. |
 | `ship manage <args...>` | Runs `python manage.py` in the app — only registered for Django projects. |
 | `ship flask <args...>` | Runs the `flask` CLI in the app (`FLASK_APP` is set) — only registered for Flask projects. A community adapter registers its own commands the same way. |
 | `ship --version` | Shows the installed python-ship version. |
+| `ship help [COMMAND]` | Lists commands by workflow or shows help for one command. |
 
 Every proxied command forwards its arguments exactly as typed (including
 flags such as `ship manage migrate --database=other`), and returns the inner
 command's exit code. `--project-directory PATH` before any command runs it
 against another project. Without a terminal (CI, piped input), `exec`-style
 commands pass `-T` to Compose, so `ship db < dump.sql` works.
+
+For setup before the stack starts, use `ship run python -V` or `ship run npm ci`.
+Standalone frontend install commands such as `ship npm ci` also use a
+disposable Node container when the service is stopped. Commands that need a
+running database should run after `ship up`.
 
 ### Image build output
 

@@ -1,6 +1,7 @@
 """The `ship` command line: argument forwarding, exit codes and Docker invocation."""
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -28,6 +29,15 @@ class GlobalOptionTests(ProjectTestCase):
         with captured() as output:
             self.assertEqual(0, main([]))
         self.assertIn("Usage", output.stdout + output.stderr)
+
+    def test_grouped_and_command_specific_help(self):
+        with captured() as output:
+            self.assertEqual(0, main(["help"]))
+        for group in ("Project setup", "Development", "Troubleshooting", "Production", "Command-line tools"):
+            self.assertIn(group, output.stdout)
+        with captured() as output:
+            self.assertEqual(0, main(["help", "run"]))
+        self.assertIn("--env NAME=value", output.stdout)
 
     def test_unknown_command_and_bad_option_exit_2(self):
         with captured() as output:
@@ -63,6 +73,31 @@ class DevelopmentCommandTests(ProjectTestCase):
 
     def compose_args(self, command):
         return command[command.index("compose") + 1:]
+
+    def test_ps_never_rewrites_the_running_stack_model(self):
+        compose = self.root / "ship/docker-compose.generated.yml"
+        with fake_docker() as docker, captured() as output:
+            self.assertEqual(1, self.ship("ps"))
+            self.assertIn("run `ship up`", output.stderr)
+            self.assertFalse(docker.calls)
+            compose.write_text("# existing model\n")
+            self.assertEqual(0, self.ship("ps", "--status", "running", "app"))
+        self.assertEqual(["ps", "--all", "--status", "running", "app"], docker.last[-5:])
+        self.assertEqual("# existing model\n", compose.read_text())
+
+    def test_run_forwards_argv_and_cleans_up_without_a_running_stack(self):
+        with fake_docker(returncode=17, tty=False) as docker, captured(), \
+                patch("python_ship.cli._build_development_service", return_value=0), \
+                patch.dict("os.environ", {"SHIP_MUTAGEN": "1"}):
+            self.assertEqual(17, self.ship("run", "--env", "VALUE=one two", "--", "python", "-V", "--env", ""))
+        command = docker.calls[0][0]
+        compose = Path(command[command.index("-f") + 1])
+        self.assertFalse(compose.exists())
+        self.assertIn("--no-deps", command)
+        self.assertIn("-T", command)
+        self.assertEqual(["app", "-c", 'exec "$@"', "ship-run", "python", "-V", "--env", ""], command[-8:])
+        self.assertIn("VALUE=one two", command)
+        self.assertEqual(["docker", "rm", "--force", "--volumes", command[command.index("--name") + 1]], docker.last)
 
     def test_exec_forwards_arguments_unchanged_and_returns_the_exit_code(self):
         with fake_docker(returncode=17) as docker:

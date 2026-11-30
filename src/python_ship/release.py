@@ -275,7 +275,7 @@ def assemble_release(root: Path, config: ShipConfig, model: dict[str, Any], tag:
             *[f"docker load -i {entry['file']}" for entry in images],
             *(["sh deploy-commands.sh"] if deploy else []), "docker compose up -d", "```", "",
             "Registry services require registry access. Named volumes contain application data; back them up before upgrades.",
-            "Production ports are private unless publishPorts is enabled; route the HTTP endpoints through your reverse proxy.",
+            "Production publishes only configured host ports. Route private HTTP endpoints through your reverse proxy.",
             "Keep .env private (0600)." if include_env else "Supply production settings on the destination in .env (0600) before deployment.", ""]
         (stage / "README.md").write_text("\n".join(instructions), encoding="utf-8")
         (stage / "release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

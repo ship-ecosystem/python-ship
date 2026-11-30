@@ -346,6 +346,15 @@ names match PHP Ship's `ship.json`, so a team using both reads one format:
   `${APP_PORT:-8000}`; a Docker-published port bypasses most host firewalls.
   Production only — development always publishes what it needs, on
   `127.0.0.1`.
+- `portPublishing` — selects generated host ports independently for development
+  and production. It takes precedence over `publishPorts`. Use the Compose
+  service name after any rename, followed by the container port. TCP is
+  implicit. Append `/udp` or `/sctp` for those protocols. An empty list leaves
+  all endpoints internal. Development binds to `127.0.0.1`.
+
+  ```json
+  "portPublishing": {"development": ["app:8000"], "production": []}
+  ```
 - `hostUser` — defaults to `true`. See [File ownership in dev](#file-ownership-in-dev).
 - `deployCommands` — commands that run exactly once per deploy, **before**
   the app starts — migrations, typically:

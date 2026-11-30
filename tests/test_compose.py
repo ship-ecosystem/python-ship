@@ -81,6 +81,30 @@ class DevelopmentModelTests(ProjectTestCase):
         self.assertEqual({"postgres": {"condition": "service_healthy"}, "redis": {"condition": "service_healthy"}}, app["depends_on"])
         self.assertEqual({"postgres_data": None, "redis_data": None}, model["volumes"])
 
+    def test_explicit_ports_replace_defaults_in_each_environment(self):
+        class PortService(ExtraService):
+            def compose_fragment(self, context):
+                fragment = super().compose_fragment(context)
+                fragment.pop("app")
+                return fragment
+
+        config = ShipConfig(services={"search": "extra"}, service_names={"app": "web", "extra": "preview"},
+                            publish_ports=True, port_publishing={
+                                "development": ["preview:9002", "preview:9004/udp", "preview:9005"],
+                                "production": ["web:8000"],
+                            })
+        with registry_with(PortService()):
+            dev = self.model(config)["services"]
+            prod = self.model(config, production=True)["services"]
+        self.assertNotIn("ports", dev["web"])
+        self.assertEqual([
+            {"host_ip": "127.0.0.1", "target": 9002, "published": "${PREVIEW_HOST_PORT_9002:-9002}"},
+            "127.0.0.1:${PREVIEW_HOST_PORT_9004_UDP:-9004}:9004/udp",
+            "127.0.0.1:${PREVIEW_HOST_PORT_9005:-9005}:9005",
+        ], dev["preview"]["ports"])
+        self.assertEqual(["${APP_PORT:-8000}:8000"], prod["web"]["ports"])
+        self.assertNotIn("ports", prod["preview"])
+
     def test_merges_fragments_without_erasing_settings_and_localizes_ports(self):
         with registry_with(ExtraService()):
             model = self.model(ShipConfig(app="main:app", services={"search": "extra"}))

@@ -53,6 +53,13 @@ class StatusTests(unittest.TestCase):
 
 
 class WaitTests(unittest.TestCase):
+    def test_private_app_still_waits_for_health_without_a_host_probe(self):
+        private_app = {**APP_READY, "Publishers": []}
+        with patch("python_ship.runtime.subprocess.run", side_effect=[ps({**private_app, "Health": "starting"}), ps(private_app)]), \
+                patch("python_ship.runtime.time.sleep"), patch("python_ship.runtime.responds") as probe:
+            self.assertIsNone(wait_for_stack(["docker", "compose"], {"app"}, require_port=False))
+        probe.assert_not_called()
+
     def test_waits_for_health_then_http(self):
         results = [ps({**APP_READY, "Health": "starting"}), ps(APP_READY), ps(APP_READY)]
         with patch("python_ship.runtime.subprocess.run", side_effect=results) as run, \

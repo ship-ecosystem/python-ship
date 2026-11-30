@@ -528,8 +528,10 @@ def up() -> int:
         except ConfigError:
             run(prefix + ["down"], project)
             raise
-    port = wait_for_stack(prefix, {name for name, service in model["services"].items() if not service.get("profiles")}, config.app_service)
-    typer.echo(f"The stack is running: http://127.0.0.1:{port}")
+    port = wait_for_stack(prefix, {name for name, service in model["services"].items() if not service.get("profiles")},
+                          config.app_service, require_port=app_port_expected(config))
+    typer.echo(f"The stack is running: http://127.0.0.1:{port}" if port else
+               "The stack is running. The app is available on the Docker network.")
     return 0
 
 
@@ -586,6 +588,10 @@ def uv(arguments: list[str]) -> int:
     return run(command + [image, "uv", *arguments], project)
 
 
+def app_port_expected(config: ShipConfig) -> bool:
+    return config.port_publishing is None or f"{config.app_service}:8000" in config.port_publishing["development"]
+
+
 def doctor() -> int:
     project = root()
     problems = config_problems(project, production=False)
@@ -614,7 +620,8 @@ def doctor() -> int:
     if result.returncode != 0:
         fail(f"Could not inspect Docker Compose: {result.stderr.strip()}. Check that Docker is running.")
     found = records(result.stdout)
-    fatal, pending, port = status(found, {name for name, service in model["services"].items() if not service.get("profiles")}, config.app_service)
+    fatal, pending, port = status(found, {name for name, service in model["services"].items() if not service.get("profiles")},
+                                  config.app_service, require_port=app_port_expected(config))
     for name, service in model["services"].items():
         record = found.get(name, {})
         health = record.get("Health")
@@ -625,7 +632,8 @@ def doctor() -> int:
             typer.echo(f"ship: {problem}", err=True)
         typer.echo("ship: run `ship logs SERVICE` to see why, then `ship up` to rebuild or restart the stack.", err=True)
         return 1
-    typer.echo(f"Every service is running; the app is published at http://127.0.0.1:{port}")
+    typer.echo(f"Every service is running. App URL: http://127.0.0.1:{port}" if port else
+               "Every service is running. The app is available on the Docker network.")
     return 0
 
 

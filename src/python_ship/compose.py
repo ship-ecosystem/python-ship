@@ -17,6 +17,7 @@ from .config import ConfigError, ShipConfig, command_argv, http_problem, process
 from .contracts import APP_PROCESS, Interface, ServiceContext, ServiceDefinition, ShipEnvironment, WebServer
 from .mutagen import enabled as mutagen_enabled
 from .plugins import Registry, load_extensions, supports_named_instances
+from .ports import available_ports
 from .security import build_arg as python_floor
 from .services import BROWSER_APP_HOST
 
@@ -261,7 +262,7 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
     if production:
         # Never build a release on a stale, locally cached base image.
         app["build"]["pull"] = True
-        if config.publish_ports:
+        if config.publish_ports or config.port_publishing is not None:
             app["ports"] = ["${APP_PORT:-8000}:8000"]
     else:
         app["volumes"] = [PROJECT_MOUNT]
@@ -344,9 +345,9 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
             if "ports" in model:
                 if not isinstance(model["ports"], list):
                     raise ConfigError(f"Compose service {service_name!r} ports must be a list.")
-                if environment.is_development:
+                if environment.is_development and config.port_publishing is None:
                     model["ports"] = _local_ports(model["ports"], service_name)
-                elif not config.publish_ports:
+                elif not config.publish_ports and config.port_publishing is None:
                     model.pop("ports")
             mounts = model.get("volumes", [])
             if not isinstance(mounts, list):
@@ -434,6 +435,13 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
         model["stop_grace_period"] = PROCESS_STOP_GRACE
         _merge(model, extra, f"services.{process}")
         services[process] = model
+    if config.port_publishing is not None:
+        available = available_ports(services, production=production)
+        for service in services.values():
+            service.pop("ports", None)
+        for port_id in config.port_publishing[environment.value]:
+            if port := available.get(port_id):
+                services[port.service].setdefault("ports", []).append(port.mapping)
     # Every container that runs the app's code, for Mutagen sync and the deploy script.
     compose["x-ship"] = {"app_services": [app_name, *(process for process, _ in processes)]}
     if not production:

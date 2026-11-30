@@ -2,7 +2,7 @@
 
 Field names follow PHP Ship's ship.json so a team using both reads one format:
 ``services``, ``additionalServices``, ``serviceNames``, ``externalNetwork``,
-``publishPorts``, ``deployCommands``, ``processes``, ``siloImage``,
+``publishPorts``, ``portPublishing``, ``deployCommands``, ``processes``, ``siloImage``,
 ``hostUser``, ``name`` and ``extensions`` mean the same thing in both. The
 Python-specific fields are ``framework``, ``app``, ``python``, ``server``,
 ``nodeAssets`` and ``djangoCollectstatic``.
@@ -36,6 +36,7 @@ class ConfigError(ValueError):
 SERVICE_NAME = re.compile(r"[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*")
 INSTANCE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 NETWORK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+PUBLISHED_PORT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*:([1-9][0-9]{0,4})(?:/(?:udp|sctp))?")
 SILO_IMAGES = ("standard", "distroless")
 # Default capability for providers that predate the supports_named_instances attribute.
 GROUPS_SUPPORTING_ADDITIONAL_INSTANCES = ("database", "cache", "storage", "search", "mail")
@@ -47,7 +48,7 @@ RESERVED_COMMANDS = frozenset({
 
 FIELDS = (
     "$schema", "framework", "app", "python", "server", "services", "additionalServices", "serviceNames",
-    "externalNetwork", "extensions", "name", "siloImage", "publishPorts", "hostUser",
+    "externalNetwork", "extensions", "name", "siloImage", "publishPorts", "portPublishing", "hostUser",
     "processes", "deployCommands", "nodeAssets", "djangoCollectstatic", "node", "build",
 )
 
@@ -90,6 +91,7 @@ class ShipConfig:
     name: str | None = None
     silo_image: str = "standard"
     publish_ports: bool = False
+    port_publishing: dict[str, list[str]] | None = None
     host_user: bool = True
     processes: dict[str, Process] = field(default_factory=dict)
     deploy_commands: list[Command] = field(default_factory=list)
@@ -256,6 +258,17 @@ class ShipConfig:
         if booleans["djangoCollectstatic"] is True and framework != "django":
             problems.append("ship.json \"djangoCollectstatic\" requires \"framework\": \"django\".")
 
+        port_publishing = data.get("portPublishing")
+        if "portPublishing" in data:
+            if not isinstance(port_publishing, dict) or set(port_publishing) != {"development", "production"}:
+                problems.append('ship.json "portPublishing" requires development and production lists.')
+            else:
+                for environment, ports in port_publishing.items():
+                    if not isinstance(ports, list) or not all(_valid_published_port(port) for port in ports):
+                        problems.append(f'portPublishing.{environment} must list service:port IDs (optionally /udp or /sctp).')
+                    elif len(ports) != len(set(ports)):
+                        problems.append(f'portPublishing.{environment} contains duplicate ports.')
+
         processes = data.get("processes", {})
         if not isinstance(processes, dict):
             problems.append("ship.json \"processes\" must map process names to commands.")
@@ -294,6 +307,7 @@ class ShipConfig:
             name=name,
             silo_image=silo_image,
             publish_ports=booleans["publishPorts"],
+            port_publishing=port_publishing,
             host_user=booleans["hostUser"],
             processes=dict(processes),
             deploy_commands=list(deploy_commands),
@@ -327,6 +341,8 @@ class ShipConfig:
             payload["siloImage"] = self.silo_image
         if self.publish_ports:
             payload["publishPorts"] = True
+        if self.port_publishing is not None:
+            payload["portPublishing"] = {key: list(ports) for key, ports in self.port_publishing.items()}
         if not self.host_user:
             payload["hostUser"] = False
         if self.processes:
@@ -348,10 +364,15 @@ _ATTRIBUTES = {
     "services": "services", "additionalServices": "additional_services",
     "serviceNames": "service_names", "externalNetwork": "external_network",
     "extensions": "extensions", "name": "name", "siloImage": "silo_image",
-    "publishPorts": "publish_ports", "hostUser": "host_user", "processes": "processes",
+    "publishPorts": "publish_ports", "portPublishing": "port_publishing", "hostUser": "host_user", "processes": "processes",
     "deployCommands": "deploy_commands", "nodeAssets": "node_assets",
     "djangoCollectstatic": "django_collectstatic", "node": "node", "build": "build",
 }
+
+
+def _valid_published_port(value: object) -> bool:
+    match = PUBLISHED_PORT.fullmatch(value) if isinstance(value, str) else None
+    return match is not None and int(match[1]) <= 65535
 
 
 def _valid_command(command: object) -> bool:

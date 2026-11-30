@@ -95,8 +95,8 @@ class BuildCommandTests(ProjectTestCase):
         self.assertIn("no production stage", output.stderr)
 
     def test_failed_docker_build(self):
-        with fake_docker(returncode=1), captured() as output:
-            self.assertEqual(1, self.ship("build"))
+        with fake_docker(returncode=37), captured() as output:
+            self.assertEqual(37, self.ship("build"))
         self.assertIn("Building the production images failed", output.stderr)
 
     def test_build_reapplies_the_ignore_guard_after_user_negations(self):

@@ -33,6 +33,7 @@ from .compose import (
 from .config import ConfigError, ShipConfig
 from .contracts import ShipEnvironment
 from .environment import environment_warnings
+from .image_build import build_images, built_stack_prefix, run_pull_args
 from .init import InitOptions, ensure_dockerignore, ensure_gitignore, interactive_terminal, run_init
 from .mutagen import enabled as mutagen_enabled
 from .mutagen import start as start_mutagen
@@ -53,6 +54,7 @@ UV_STATEFUL = {"sync", "run", "pip", "python", "tool", "venv"}
 
 _raw_argv: ContextVar[list[str] | None] = ContextVar("ship_raw_argv", default=None)
 _project_root: ContextVar[Path | None] = ContextVar("ship_project_root", default=None)
+_verbose_builds: ContextVar[bool] = ContextVar("ship_verbose_builds", default=False)
 
 
 # Helpers ----------------------------------------------------------------------------------------
@@ -69,6 +71,8 @@ def proxy_tail(command: str, count: int) -> list[str]:
         if argv[index] == "--project-directory":
             index += 2
         elif argv[index].startswith("--project-directory="):
+            index += 1
+        elif argv[index] in {"-v", "--verbose"}:
             index += 1
         else:
             break
@@ -199,10 +203,13 @@ def build_production(project: Path, config: ShipConfig, tag: str) -> tuple[dict[
     prefix = ["docker", "compose", "--project-directory", str(project)]
     if env_file.is_file():
         prefix += ["--env-file", str(env_file)]
-    command = prefix + ["-f", str(path), "build", *(image["owner"] for image in images)]
+    command = prefix + ["-f", str(path), "--progress", "plain", "build", *(image["owner"] for image in images)]
     environment = {**os.environ, **read_env(env_file)}
-    if subprocess.run(command, cwd=project, env=environment, check=False).returncode != 0:
-        fail("Building the production images failed; see the Docker output above.")
+    code = build_images(command, project, f"Building production images for {config.name or project.name}…",
+                        verbose=_verbose_builds.get(), env=environment)
+    if code != 0:
+        typer.echo("ship: Building the production images failed; see the Docker output above.", err=True)
+        raise typer.Exit(code)
     return planned, images
 
 
@@ -231,9 +238,11 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         version: Annotated[bool, typer.Option(
             "--version", "-V", callback=version_callback, is_eager=True, help="Show the python-ship version and exit.",
         )] = False,
+        verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Stream image build output.")] = False,
     ) -> None:
         if project_directory is not None:
             _project_root.set(project_directory.resolve())
+        _verbose_builds.set(verbose)
 
     @app.command("init")
     def init_command(
@@ -459,7 +468,11 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
                 arguments = arguments[1:]
             prefix = compose_prefix(project, config)
             if selected.service.key == "cypress":
-                return run(prefix + ["run", "--build", "--rm", "--no-deps", *tty_flags(), "--entrypoint", "sh", selected.service_name,
+                code = build_images(prefix + ["--progress", "plain", "build", selected.service_name], project,
+                                    f"Building the Cypress image for {config.name or project.name}…", verbose=_verbose_builds.get())
+                if code != 0:
+                    return code
+                return run(prefix + ["run", *run_pull_args(prefix, project, selected.service_name), "--rm", "--no-deps", *tty_flags(), "--entrypoint", "sh", selected.service_name,
                     "-c", 'set -eu; mkdir -p /e2e/node_modules; if [ ! -e /e2e/node_modules/cypress ]; then ln -s /usr/local/lib/node_modules/cypress /e2e/node_modules/cypress; fi; exec cypress run "$@"', "ship-cypress", *arguments], project)
             return run(prefix + ["exec", *tty_flags(), config.app_service, *application_argv(config, config.app_service, ["python", "-m", "pytest", *arguments])], project)
         return execute(action)
@@ -500,7 +513,12 @@ def up() -> int:
     prefix = compose_prefix(project, config)
     # A session left by an earlier container must go before Compose recreates it.
     stop_mutagen(project, required=mutagen_enabled())
-    code = run(prefix + ["up", "--build", "--detach"], project)
+    code = build_images(prefix + ["--progress", "plain", "build"], project,
+                        f"Building development images for {config.name or project.name}…", verbose=_verbose_builds.get())
+    if code != 0:
+        return code
+    with built_stack_prefix(prefix, project) as startup:
+        code = run(startup + ["up", "--no-build", "--detach"], project)
     if code != 0:
         return code
     model = build_compose(config, project)
@@ -644,6 +662,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     token = _raw_argv.set(argv)
     root_token = _project_root.set(None)
+    verbose_token = _verbose_builds.set(False)
     # Typer detects the shell from the parent process; accept an explicit one for scripts.
     explicit_completion = argv[:1] == ["--show-completion"] and len(argv) > 1 and argv[1] in {
         "bash", "zsh", "fish", "powershell", "pwsh",
@@ -675,6 +694,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         _raw_argv.reset(token)
         _project_root.reset(root_token)
+        _verbose_builds.reset(verbose_token)
         if explicit_completion:
             if previous is None:
                 os.environ.pop("_TYPER_COMPLETE_TEST_DISABLE_SHELL_DETECTION", None)

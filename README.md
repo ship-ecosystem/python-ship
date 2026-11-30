@@ -23,6 +23,7 @@ Ship supports Uvicorn, Hypercorn, Gunicorn, and Granian. See
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Commands](#commands)
+  - [Image build output](#image-build-output)
 - [Services](#services)
   - [Silo on older CPUs](#silo-on-older-cpus)
 - [Configuration (`ship.json`)](#configuration-shipjson)
@@ -130,7 +131,7 @@ Production is a separate pair of commands, not a flag on `ship up` — see
 | Command | What it does |
 |---|---|
 | `ship init` | Interactive picker for the framework, ASGI target, server and services (database, cache, storage, ...); writes `ship.json` and publishes `ship/`. Scriptable flags cover services, instances, processes and networks (`ship init --help`). Re-run it to change selections — see [Adding a service later](#adding-a-service-later). |
-| `ship up` | Regenerates `ship/docker-compose.generated.yml` from `ship.json`, runs `docker compose up --build`, then waits until every container is running, every healthcheck passes and the app answers HTTP. Development only. |
+| `ship up` | Regenerates `ship/docker-compose.generated.yml` from `ship.json`, builds the development images, then starts the stack and waits for container healthchecks and an HTTP response. |
 | `ship build` | Builds every project-owned production image, tagged locally. Needs `.env.production` as soon as a selected service has a required credential. See [Production releases](#production-releases). |
 | `ship release --tag <tag> [--force] [--no-env]` | Builds the same images (re-tagged) and assembles the portable release under `dist/ship/<tag>/`. |
 | `ship down [--volumes]` | `docker compose down`. `--volumes` also deletes named volumes (database and storage data — use with care). |
@@ -153,6 +154,24 @@ flags such as `ship manage migrate --database=other`), and returns the inner
 command's exit code. `--project-directory PATH` before any command runs it
 against another project. Without a terminal (CI, piped input), `exec`-style
 commands pass `-T` to Compose, so `ship db < dump.sql` works.
+
+### Image build output
+
+Ship shows a spinner while Docker builds images and a plain progress line in
+CI or without an interactive terminal. Docker still uses its build cache.
+Successful build logs are hidden by default. A failed build prints Docker's
+diagnostics and returns Docker's exit code.
+
+Once the build finishes, `ship up` shows Compose's container startup progress.
+The same build display applies to production `build` and `release`, and to
+`ship test` when it builds the Cypress image. Test output streams live.
+
+To stream the full build log, put `-v` or `--verbose` before the command:
+
+```sh
+ship -v up
+ship -v build
+```
 
 ## Services
 

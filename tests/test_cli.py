@@ -98,7 +98,8 @@ class DevelopmentCommandTests(ProjectTestCase):
         self.assertEqual(["logs", "--follow", "app"], commands[2][-3:])
         self.assertEqual("logs", commands[3][-1])
         self.assertEqual(["down", "--volumes"], commands[4][-2:])
-        self.assertEqual(["up", "--build", "--detach"], commands[5][-3:])
+        self.assertEqual(["--progress", "plain", "build"], commands[5][-3:])
+        self.assertEqual(["up", "--no-build", "--detach"], commands[6][-3:])
         compose = self.root / "ship" / "docker-compose.generated.yml"
         for command in commands:
             self.assertEqual(["docker", "compose", "--project-directory", str(self.root.resolve()), "-f", str(compose.resolve())],
@@ -109,7 +110,7 @@ class DevelopmentCommandTests(ProjectTestCase):
             with self.subTest(name=name):
                 override = self.root / name
                 override.write_text("services:\n  app:\n    environment:\n      X: y\n")
-                with fake_docker() as docker, captured():
+                with fake_docker(stdout='{"services":{"app":{"build":{"target":"development"},"image":"app:dev"}}}') as docker, captured():
                     for arguments in (["up"], ["logs"], ["exec", "app", "true"], ["db"], ["shell"], ["down"]):
                         self.assertEqual(0, self.ship(*arguments))
                 for command, _ in docker.calls:

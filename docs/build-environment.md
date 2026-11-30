@@ -1,5 +1,9 @@
 # Build settings
 
+Use `ship -v build` to stream Docker's output while troubleshooting a production
+image build. The same flag works for development and release builds. See
+[image build output](../README.md#image-build-output).
+
 Runtime `.env` files never enter the image build. Declare public values and
 private credentials separately:
 

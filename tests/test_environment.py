@@ -43,6 +43,16 @@ class EnvironmentTests(ProjectTestCase):
         ensure_environment(config, self.root)
         self.assertEqual(development, (self.root / ".env").read_text())
 
+    def test_mercure_port_updates_generated_local_url_and_keeps_custom_one(self):
+        config = ShipConfig(services={"broadcasting": "mercure"}, port_publishing={"development": ["mercure:80"], "production": []})
+        ensure_environment(config, self.root)
+        path = self.root / ".env"
+        example = self.root / ".env.example"
+        example.write_text("MERCURE_PUBLIC_URL=https://custom.example/.well-known/mercure\n")
+        ensure_environment(config, self.root, {"development": {"MERCURE_PORT": "18002"}, "production": {}})
+        self.assertEqual("http://localhost:18002/.well-known/mercure", read_env(path)["MERCURE_PUBLIC_URL"])
+        self.assertEqual("https://custom.example/.well-known/mercure", read_env(example)["MERCURE_PUBLIC_URL"])
+
     def test_automation_covers_instances_http_processes_and_networks(self):
         self.assertEqual(0, self.init("--name", "example", "--additional-service", "database=mongodb:analytics",
             "--process", 'socket={"command":["python","socket.py"],"http":{"port":8081,"role":"websocket"}}',

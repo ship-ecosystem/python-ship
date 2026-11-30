@@ -31,6 +31,8 @@ class CatalogTests(ProjectTestCase):
         prod = self.model(config, production=True)
         self.assertEqual("http://events:80/.well-known/mercure", dev["services"]["app"]["environment"]["MERCURE_URL"])
         self.assertEqual(["127.0.0.1:${MERCURE_PORT:-8002}:80"], dev["services"]["events"]["ports"])
+        legacy = self.model(ShipConfig(services={"broadcasting": "mercure"}))
+        self.assertEqual(["127.0.0.1:${MERCURE_PORT:-8002}:80"], legacy["services"]["mercure"]["ports"])
         self.assertIn("anonymous", dev["services"]["events"]["environment"]["MERCURE_EXTRA_DIRECTIVES"])
         self.assertNotIn("anonymous", prod["services"]["events"]["environment"]["MERCURE_EXTRA_DIRECTIVES"])
         self.assertEqual(["default", "external_0"], prod["services"]["events"]["networks"])

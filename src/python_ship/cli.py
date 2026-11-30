@@ -598,6 +598,8 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             config = read_config(project)
             if config.services.get("frontend") != "node":
                 fail("Select the Node frontend service before switching package managers.")
+            if not (project / "package.json").is_file():
+                fail("Create package.json before switching package managers.")
             if not yes and (not interactive_terminal() or not typer.confirm("Replace frontend lockfiles and reinstall dependencies?", default=False)):
                 fail("Switch cancelled; pass --yes to confirm in automation.")
             node = config.service_names.get("node", "node")

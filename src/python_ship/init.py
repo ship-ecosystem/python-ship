@@ -349,7 +349,7 @@ def _host_ports(ports: list[Port], config: ShipConfig, settings: dict[str, str],
         default = settings.get(port.variable, "")
         host = re.fullmatch(r"((?:\[[0-9a-fA-F:.]+\]|[0-9.]+):)([0-9]+)", default)
         configured = port_number(host[2] if host else default)
-        addresses[port.id] = host[1] if host and environment == "production" and isinstance(port.mapping, str) else ""
+        addresses[port.id] = host[1] if host and environment == "production" and isinstance(port.mapping, str) and port.mapping.startswith("${") else ""
         preferences[port.id] = (configured or port.default_host, port.protocol, configured is not None)
     for port in ports:
         fallback = suggest_ports(preferences, claimed)[port.id]
@@ -562,6 +562,9 @@ def _vite_reminder(root: Path, config: ShipConfig) -> str | None:
     dependencies = {**data.get("dependencies", {}), **data.get("devDependencies", {})} if isinstance(data, dict) else {}
     if "vite" not in dependencies:
         return None
+    node = config.service_names.get("node", "node")
+    if config.port_publishing is not None and f"{node}:5173" not in config.port_publishing["development"]:
+        return "Publish the Vite endpoint in development to reach the dev server and HMR from the host browser."
     for name in ("vite.config.js", "vite.config.ts", "vite.config.mjs", "vite.config.mts", "vite.config.cjs", "vite.config.cts"):
         config_file = root / name
         if config_file.is_file() and re.search(r"0\.0\.0\.0|host:\s*true", config_file.read_text(encoding="utf-8")):

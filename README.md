@@ -934,6 +934,10 @@ extension is a configuration error naming the extension. The contracts —
 `ServiceDefinition`, `FrameworkAdapter`, `WebServer`, and the optional
 `ProvidesDatabaseShell`/`ValidatesConfiguration`/`DescribesRelease`/`SuggestsProcesses`/`ExposesHttp` — are typed protocols in
 [`python_ship.contracts`](https://github.com/ship-ecosystem/python-ship/blob/main/src/python_ship/contracts.py).
+Framework adapters can supply service providers through `services()`, env-file
+defaults through `environment_defaults(config, root, environment)`, and setup
+instructions through `setup_advice(config, root)`. Setup advice uses `SetupAdvice`
+entries. Set `before_up=True` to show an instruction again at startup.
 See [`docs/adding-a-service.md`](https://github.com/ship-ecosystem/python-ship/blob/main/docs/adding-a-service.md)
 for a worked example, and the installable
 [service](https://github.com/ship-ecosystem/python-ship/tree/main/examples/community-service) and

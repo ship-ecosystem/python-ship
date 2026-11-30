@@ -30,6 +30,12 @@ def port_number(value: str) -> int | None:
     return None
 
 
+def port_segments(mapping: str) -> list[str]:
+    """Split a Compose port without treating interpolation or IPv6 colons as delimiters."""
+    segments = _SEGMENT.findall(mapping)
+    return segments if ":".join(segments) == mapping else []
+
+
 def _from_mapping(service: str, mapping: Any, production: bool, legacy: bool) -> Port | None:
     address = ""
     if isinstance(mapping, dict):
@@ -37,8 +43,8 @@ def _from_mapping(service: str, mapping: Any, production: bool, legacy: bool) ->
         host = str(mapping.get("published", ""))
         protocol = mapping.get("protocol", "tcp")
     elif isinstance(mapping, (str, int)):
-        segments = _SEGMENT.findall(str(mapping))
-        if not 1 <= len(segments) <= 3 or ":".join(segments) != str(mapping):
+        segments = port_segments(str(mapping))
+        if not 1 <= len(segments) <= 3:
             return None
         target, _, protocol = segments[-1].partition("/")
         protocol = protocol or "tcp"

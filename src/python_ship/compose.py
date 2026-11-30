@@ -18,7 +18,7 @@ from .contracts import APP_PROCESS, Interface, ServiceContext, ServiceDefinition
 from .layout import LEGACY_BACKUP, docker_directory, docker_path
 from .mutagen import enabled as mutagen_enabled
 from .plugins import Registry, load_extensions, supports_named_instances
-from .ports import available_ports
+from .ports import available_ports, port_segments
 from .security import build_arg as python_floor
 from .services import BROWSER_APP_HOST
 
@@ -128,7 +128,7 @@ def _local_ports(ports: list[Any], service_name: str) -> list[Any]:
             localized.append({"target": port, "host_ip": "127.0.0.1"})
         elif isinstance(port, str):
             endpoint, separator, protocol = port.partition("/")
-            if endpoint.count(":") == 1 and not endpoint.startswith("["):
+            if len(port_segments(endpoint)) == 2:
                 endpoint = "127.0.0.1:" + endpoint
             elif endpoint.isdigit():
                 localized.append({"target": int(endpoint), "host_ip": "127.0.0.1",
@@ -350,6 +350,8 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
                     model["ports"] = _local_ports(model["ports"], service_name)
                 elif not config.publish_ports and config.port_publishing is None:
                     model.pop("ports")
+            if "expose" in model and not isinstance(model["expose"], list):
+                raise ConfigError(f"Compose service {service_name!r} expose must be a list.")
             mounts = model.get("volumes", [])
             if not isinstance(mounts, list):
                 raise ConfigError(f"Compose service {service_name!r} volumes must be a list.")

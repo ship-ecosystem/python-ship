@@ -3,6 +3,8 @@ from collections.abc import Iterator
 import os
 from pathlib import Path
 import re
+from stat import S_IMODE
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from .capabilities import environment_defaults, release_description
@@ -11,6 +13,7 @@ from .config import ShipConfig
 from .contracts import ShipEnvironment
 from .plugins import load_extensions
 from .production import read_env, required_variables
+from .services import MercureService
 
 _EXPRESSION = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*)|:\?[^}]*)?\}")
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -68,6 +71,10 @@ def _contains_credentials(key: str, value: str) -> bool:
     return bool(_SENSITIVE.search(key) or _URL_CREDENTIALS.search(value))
 
 
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
 def _ordered_keys(keys: set[str], values: dict[str, str]) -> list[str]:
     ordered: list[str] = []
     seen: set[str] = set()
@@ -98,8 +105,6 @@ def append_missing(path: Path, values: dict[str, str], *, private: bool = False)
     if not missing:
         return []
     current = path.read_text(encoding="utf-8") if path.is_file() else ""
-    def quote(value: str) -> str:
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
     # Private creation from the first byte, including on POSIX systems with permissive umasks.
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600 if private else 0o644)
     with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
@@ -110,32 +115,48 @@ def append_missing(path: Path, values: dict[str, str], *, private: bool = False)
             if group != section:
                 stream.write(f"\n# {group}\n")
                 section = group
-            stream.write(f"{key}={quote(values[key]) if values[key] else ''}\n")
+            stream.write(f"{key}={_quote(values[key]) if values[key] else ''}\n")
     return missing
 
 
 def update_settings(path: Path, values: dict[str, str], *, private: bool = False) -> None:
     """Update explicitly chosen values while preserving other assignments and comments."""
+    if path.is_symlink():
+        path = path.resolve()
     append_missing(path, values, private=private)
     current_values = read_env(path)
     changed = {key: value for key, value in values.items() if current_values.get(key) != value}
     if not changed:
         return
-    current = path.read_text(encoding="utf-8")
+    with path.open(encoding="utf-8", newline="") as stream:
+        current = stream.read()
     for key, value in changed.items():
-        assignment = re.compile(rf"^([\ufeff \t]*(?:export[ \t]+)?{re.escape(key)}[ \t]*=[ \t]*)[^\n]*", re.MULTILINE)
+        assignment = re.compile(rf"^([\ufeff \t]*(?:export[ \t]+)?{re.escape(key)}[ \t]*=[ \t]*)[^\r\n]*", re.MULTILINE)
         matches = list(assignment.finditer(current))
         if matches:
             match = matches[-1]
             comment = re.search(r"[ \t]+#.*$", match[0])
-            current = current[:match.start()] + match[1] + value + (comment[0] if comment else "") + current[match.end():]
-    path.write_text(current, encoding="utf-8")
+            rendered = value if re.fullmatch(r"[A-Za-z0-9_./:\[\]-]*", value) else _quote(value)
+            current = current[:match.start()] + match[1] + rendered + (comment[0] if comment else "") + current[match.end():]
+    mode = S_IMODE(path.stat().st_mode)
+    pending = NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
+    temporary = Path(pending.name)
+    try:
+        with pending as stream:
+            stream.write(current)
+        temporary.chmod(mode)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def ensure_environment(config: ShipConfig, root: Path, host_ports: dict[str, dict[str, str]] | None = None) -> None:
     development = development_settings(config, root)
     if host_ports:
         development.update(host_ports["development"])
+    mercure_port = (host_ports or {}).get("development", {}).get("MERCURE_PORT") if config.services.get("broadcasting") == "mercure" else None
+    if mercure_port:
+        development["MERCURE_PUBLIC_URL"] = MercureService.development_url(mercure_port)
     example = root / ".env.example"
     example.touch(exist_ok=True)
     env = root / ".env"
@@ -165,7 +186,14 @@ def ensure_environment(config: ShipConfig, root: Path, host_ports: dict[str, dic
     append_missing(root / ".env.production", production_settings, private=True)
     if host_ports:
         for filename in (".env", ".env.example"):
-            update_settings(root / filename, host_ports["development"], private=filename == ".env")
+            path = root / filename
+            changes = dict(host_ports["development"])
+            values = read_env(path)
+            if mercure_port and values.get("MERCURE_PUBLIC_URL", "") in (
+                "", MercureService.development_url(), MercureService.development_url(values.get("MERCURE_PORT", ""))
+            ):
+                changes["MERCURE_PUBLIC_URL"] = development["MERCURE_PUBLIC_URL"]
+            update_settings(path, changes, private=filename == ".env")
         update_settings(root / ".env.production", host_ports["production"], private=True)
 
 

@@ -11,6 +11,7 @@ from .contracts import ServiceContext, ServiceDefinition
 from .layout import docker_path
 from .mutagen import enabled as mutagen_enabled
 from .portable import BUILTIN_PORTABLE
+from .ports import port_number
 from .production import read_env
 from .storage import BUILTIN_STORAGE
 
@@ -217,10 +218,14 @@ class MercureService:
     label = "Mercure (Server-Sent Events)"
     development_secret = "ship-mercure-development-secret-only"
     development_issuer = "http://localhost"
-    development_url = "http://localhost:8002/.well-known/mercure"
+
+    @staticmethod
+    def development_url(port: str = "") -> str:
+        return f"http://localhost:{port_number(port) or 8002}/.well-known/mercure"
 
     def app_environment(self, context: ServiceContext) -> dict[str, str]:
-        public_url = context.credential("MERCURE_PUBLIC_URL", self.development_url)
+        dev_url = self.development_url(_host_value(context.project_root, "MERCURE_PORT") or "")
+        public_url = context.credential("MERCURE_PUBLIC_URL", dev_url)
         return {
             "MERCURE_URL": f"http://{context.service_name}:80/.well-known/mercure",
             "MERCURE_PUBLIC_URL": public_url,

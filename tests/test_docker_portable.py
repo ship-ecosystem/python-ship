@@ -30,6 +30,8 @@ class PortableProviderDockerTests(unittest.TestCase):
             if key in ("elasticsearch", "typesense", "centrifugo"):
                 port = {"elasticsearch": 9200, "typesense": 8108, "centrifugo": 8000}[key]
                 provider["ports"] = [f"127.0.0.1::{port}"]
+            if key == "mercure":
+                provider["ports"] = ["127.0.0.1::80"]
             path = root / "compose.json"
             path.write_text(render(model))
             prefix = ["docker", "compose", "--project-directory", str(root), "-f", str(path)]
@@ -70,6 +72,14 @@ class PortableProviderDockerTests(unittest.TestCase):
                 elif key == "cypress":
                     result = run("run", "--build", "--rm", "--no-deps", "--entrypoint", "cypress", "provider", "version")
                     self.assertIn("16.3.0", result.stdout)
+                elif key == "mercure":
+                    from urllib.request import Request, urlopen
+                    mapped = run("port", "provider", "80").stdout.strip()
+                    request = Request(f"http://{mapped}/.well-known/mercure?match=https%3A%2F%2Fexample.com%2Fdemo",
+                                      headers={"Accept": "text/event-stream"})
+                    with urlopen(request, timeout=10) as response:
+                        self.assertEqual(200, response.status)
+                        self.assertEqual("text/event-stream", response.headers.get_content_type())
             finally:
                 result = run("down", "--volumes", check=False)
                 self.assertEqual(0, result.returncode, result.stderr)
@@ -82,4 +92,5 @@ class PortableProviderDockerTests(unittest.TestCase):
     def test_elasticsearch(self): self.check_provider("elasticsearch")
     def test_typesense(self): self.check_provider("typesense")
     def test_centrifugo(self): self.check_provider("centrifugo")
+    def test_mercure(self): self.check_provider("mercure")
     def test_cypress(self): self.check_provider("cypress")

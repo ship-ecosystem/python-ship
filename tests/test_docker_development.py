@@ -4,6 +4,7 @@ Opt in with SHIP_DOCKER_TEST=1. Each test builds images, starts containers and
 removes everything (containers, volumes, images) afterwards.
 """
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,21 @@ class FrameworkDevelopmentTests(DockerProjectTestCase):
         if sys.platform.startswith("linux") and hasattr(os, "getuid"):
             self.assertEqual(0, self.ship("exec", "app", "python", "-c", "open('/app/created.txt', 'w').write('x')"))
             self.assertEqual(os.getuid(), (self.root / "created.txt").stat().st_uid)
+
+    def test_disposable_setup_and_private_app(self):
+        self.assertEqual(0, self.init(), self.init_output.stderr)
+        config = replace(ShipConfig.read(self.root), port_publishing={"development": [], "production": []})
+        config.write(self.root)
+        runner = ship_process(self.root, "run", "--env", "SETUP=ready", "python", "-c",
+                              "import os; from pathlib import Path; Path('setup.txt').write_text(os.environ['SETUP'])")
+        self.assertEqual(0, runner.returncode, runner.stderr + runner.stdout)
+        self.assertEqual("ready", (self.root / "setup.txt").read_text())
+        with captured() as output:
+            self.assertEqual(0, self.ship("up"), output.stderr + output.stdout)
+        self.assertIn("app is available on the Docker network", output.stdout)
+        result = ship_process(self.root, "ps", "--services", "--status", "running")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(config.app_service, result.stdout.splitlines())
 
     def test_django_http_database_redis_manage_and_db(self):
         self.copy_fixture("django_app")

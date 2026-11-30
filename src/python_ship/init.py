@@ -25,6 +25,8 @@ from .config import (
 from .contracts import FrameworkAdapter
 from .environment import ensure_environment, environment_warnings
 from .plugins import Registry, load_extensions, supports_named_instances
+from .ports import Port, available_ports, port_number, suggest_ports
+from .production import read_env
 from .security import DEFAULT_PYTHON, problem_with
 from .stubs import asset_stub_problem, publish_stubs, server_stub_problem, stub_version_warning
 from .uv import require_uv
@@ -160,25 +162,24 @@ def _groups(registry: Registry) -> dict[str, str]:
     return groups
 
 
-def _select_service_groups(groups: dict[str, str], defaults: list[str]) -> set[str]:
-    label = "Select kinds of service"
+def _select_many(label: str, choices: dict[str, str], defaults: list[str]) -> list[str]:
     session = wizard.active.get()
     if session and session.rich:
-        return set(session.ask("checkbox", label, defaults, groups))
+        return list(session.ask("checkbox", label, defaults, choices))
 
     typer.echo(f"\n{label}:")
     aliases = {}
-    for index, (key, text) in enumerate(groups.items(), 1):
+    for index, (key, text) in enumerate(choices.items(), 1):
         typer.echo(f"  [{index}] {text}")
         aliases.update({str(index): key, key.casefold(): key, text.casefold(): key})
     while True:
-        answer = str(wizard.prompt("Select kinds of service (comma-separated, or none)", default=",".join(defaults) or NONE))
+        answer = str(wizard.prompt(f"{label} (comma-separated, or none)", default=",".join(defaults) or NONE))
         items = [item.strip().casefold() for item in answer.split(",")]
         if items == [NONE]:
-            return set()
+            return []
         if all(item in aliases for item in items):
-            return {aliases[item] for item in items}
-        typer.echo("Choose service types by number or name, or enter none.", err=True)
+            return list(dict.fromkeys(aliases[item] for item in items))
+        typer.echo("Choose by number or name, or enter none.", err=True)
 
 
 def _prompt_additional(
@@ -240,7 +241,7 @@ def _resolve_services(base: ShipConfig, options: InitOptions, registry: Registry
     checkpoint = session.cursor if session else 0
     while True:
         services = {} if options.interactive else dict(base.services)
-        selected = _select_service_groups(kinds, defaults) if options.interactive and kinds else set()
+        selected = _select_many("Select kinds of service", kinds, defaults) if options.interactive and kinds else []
         for group, providers in primary.items():
             answer = flags.get(group)
             if answer is not None and answer != NONE and answer not in providers:
@@ -317,6 +318,82 @@ def _prompt_service_names(config: ShipConfig, name: str) -> dict[str, str]:
                 break
         names[key] = answer
     return {key: value for key, value in names.items() if key != value}
+
+
+def _port_label(port: Port, config: ShipConfig) -> str:
+    if port.variable == "APP_PORT":
+        return f"App HTTP ({port.service})"
+    if port.variable == "VITE_PORT":
+        return f"Vite ({port.service})"
+    original = next((key for key, name in config.service_names.items() if name == port.service), port.service)
+    provider = next((entry.service for entry in config.additional_services if f"{entry.service}-{entry.name}" == original), original)
+    label = {
+        ("garage", 3900): "Garage S3 API", ("garage", 3903): "Garage admin UI and API",
+        ("seaweedfs", 8333): "SeaweedFS S3 API", ("seaweedfs", 8888): "SeaweedFS filer UI",
+        ("meilisearch", 7700): "Meilisearch API and search preview",
+    }.get((provider, port.target))
+    return f"{label} ({port.service})" if label else port.service
+
+
+def _host_ports(ports: list[Port], config: ShipConfig, settings: dict[str, str], environment: str) -> dict[str, str]:
+    addresses = {}
+    preferences = {}
+    claimed: set[tuple[str, int]] = set()
+    result: dict[str, str] = {}
+    for port in ports:
+        default = settings.get(port.variable, "")
+        host = re.fullmatch(r"((?:\[[0-9a-fA-F:.]+\]|[0-9.]+):)([0-9]+)", default)
+        configured = port_number(host[2] if host else default)
+        addresses[port.id] = host[1] if host and environment == "production" and isinstance(port.mapping, str) else ""
+        preferences[port.id] = (configured or port.default_host, port.protocol, configured is not None)
+    for port in ports:
+        fallback = suggest_ports(preferences, claimed)[port.id]
+        label = f"{environment.capitalize()} host port for {_port_label(port, config)} · {port.target}/{port.protocol.upper()}"
+        while True:
+            answer = port_number(str(wizard.prompt(label, default=str(fallback))).strip())
+            if answer is None:
+                typer.echo("Enter a port number from 1 to 65535.", err=True)
+            elif (port.protocol, answer) in claimed:
+                typer.echo(f"Port {answer}/{port.protocol} is already assigned.", err=True)
+            else:
+                break
+        claimed.add((port.protocol, answer))
+        result[port.variable] = addresses[port.id] + str(answer)
+        del preferences[port.id]
+    return result
+
+
+def _prompt_ports(config: ShipConfig, root: Path) -> tuple[ShipConfig, dict[str, dict[str, str]]]:
+    previous = ShipConfig.lenient(root)
+    base = replace(config, publish_ports=True, port_publishing=None)
+    publishing: dict[str, list[str]] = {}
+    settings: dict[str, dict[str, str]] = {}
+    for environment in ("development", "production"):
+        production = environment == "production"
+        model = build_compose(base, root, production=production)
+        available = available_ports(model["services"], production=production)
+        if config.port_publishing is not None:
+            defaults = []
+            old_names = {name: key for key, name in previous.service_names.items()} if previous else {}
+            for value in config.port_publishing[environment]:
+                service, target = value.split(":", 1)
+                key = old_names.get(service, service)
+                defaults.append(f"{config.service_names.get(key, key)}:{target}")
+        else:
+            defaults = [port.id for port in available.values() if port.legacy and (not production or config.publish_ports)]
+        if production:
+            typer.echo("Published production ports may be public. Keep App HTTP private for a proxy on the Docker network.")
+        labels = {key: f"{_port_label(port, config)} · {port.target}/{port.protocol.upper()}" for key, port in available.items()}
+        selected = _select_many(f"Publish ports in {environment}", labels, [key for key in defaults if key in labels]) if labels else []
+        ports = [available[key] for key in selected]
+        if len({port.variable for port in ports}) != len(ports):
+            raise ConfigError(f"Selected {environment} ports share a host port setting. Select only one endpoint per setting.")
+        path = root / (".env.production" if production else ".env")
+        if not production and not path.is_file():
+            path = root / ".env.example"
+        publishing[environment] = selected
+        settings[environment] = _host_ports(ports, config, read_env(path), environment)
+    return replace(config, port_publishing=publishing, publish_ports=False), settings
 
 
 def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
@@ -510,6 +587,9 @@ def _run_init(root: Path, options: InitOptions) -> int:
     if dockerfile.exists() and not had_config and not options.force:
         raise ConfigError("ship/Dockerfile already exists; use --force to replace it.")
     config = resolve_config(root, options)
+    host_ports = None
+    if options.interactive:
+        config, host_ports = _prompt_ports(config, root)
     # Validate the complete model before writing any project file.
     build_compose(config, root)
     build_compose(config, root, production=True)
@@ -519,13 +599,15 @@ def _run_init(root: Path, options: InitOptions) -> int:
     typer.echo("Files: ship.json, ship/ templates, .gitignore, .dockerignore and missing environment settings.\nCtrl+U returns to the previous question.\n")
     typer.echo("Planned ship.json:\n" + json.dumps(config.to_json(), indent=2))
     if options.interactive and not wizard.confirm("Write configuration, templates and missing environment settings?", default=True):
-        raise ConfigError("Initialization cancelled; no project files were written.")
+        typer.echo("Initialization cancelled. No project files were written.")
+        return 0
+    typer.echo("Preparing Ship project files…")
     require_uv(interactive=options.interactive)
     published = publish_stubs(root, config, force=options.force)
     config.write(root)
     ensure_dockerignore(root)
     ensure_gitignore(root)
-    ensure_environment(config, root)
+    ensure_environment(config, root, host_ports)
     for message in environment_warnings(config, root):
         typer.echo(f"ship: warning: {message}", err=True)
     if not published:

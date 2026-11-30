@@ -37,12 +37,11 @@ class EnvironmentTests(ProjectTestCase):
         self.assertEqual([], config.external_networks)
 
     def test_cancellation_writes_nothing(self):
-        from python_ship.config import ConfigError
         from python_ship.init import InitOptions, _run_init
         with patch("python_ship.init.resolve_config", return_value=ShipConfig(name="example", app="main:app")), \
-                patch("python_ship.init.wizard.confirm", return_value=False), no_uv_prompt(), captured(), \
-                self.assertRaises(ConfigError):
-            _run_init(self.root, InitOptions(interactive=True))
+                patch("python_ship.init.wizard.prompt", side_effect=lambda label, **kw: kw["default"]), \
+                patch("python_ship.init.wizard.confirm", return_value=False), no_uv_prompt(), captured():
+            self.assertEqual(0, _run_init(self.root, InitOptions(interactive=True)))
         self.assertEqual(["main.py"], [path.name for path in self.root.iterdir()])
 
     def test_wizard_rewinds_and_replays_only_the_unchanged_prefix(self):

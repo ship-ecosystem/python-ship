@@ -356,6 +356,11 @@ names match PHP Ship's `ship.json`, so a team using both reads one format:
   ```json
   "portPublishing": {"development": ["app:8000"], "production": []}
   ```
+
+  The interactive wizard lets you choose these endpoints and their host port
+  numbers. It keeps existing choices where possible and suggests another
+  number if two selected endpoints would use the same port and protocol.
+  The host port settings go in `.env` and `.env.production`.
 - `hostUser` — defaults to `true`. See [File ownership in dev](#file-ownership-in-dev).
 - `deployCommands` — commands that run exactly once per deploy, **before**
   the app starts — migrations, typically:

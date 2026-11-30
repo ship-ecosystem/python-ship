@@ -15,7 +15,7 @@ from tests.helpers import FakeEntryPoint, ProjectTestCase, captured, entry_point
 
 
 @contextmanager
-def answers(prompts, confirms=(), service_names=()):
+def answers(prompts, confirms=(), service_names=(), port_answers=None, write=True):
     """Script the interactive prompts in order."""
     prompts, confirms, service_names = list(prompts), list(confirms), list(service_names)
     def ask(label, *args, **kwargs):
@@ -25,10 +25,12 @@ def answers(prompts, confirms=(), service_names=()):
             return "none"
         if label.startswith(("App service name", "Compose service name for")):
             return service_names.pop(0) if service_names else kwargs.get("default", "")
+        if label.startswith(("Publish ports in", "Development host port", "Production host port")):
+            return (port_answers or {}).get(label.removesuffix(" (:back returns to the previous question)"), kwargs.get("default", ""))
         return prompts.pop(0)
     def confirm(label, *args, **kwargs):
         if label.startswith("Write configuration"):
-            return True
+            return write
         if label.startswith("Add a custom") or label.startswith("Run suggested"):
             return False
         return confirms.pop(0)
@@ -275,6 +277,29 @@ class InteractiveInitTests(ProjectTestCase):
         config = ShipConfig.read(self.root)
         self.assertEqual({}, config.services)
         self.assertEqual({"app": "demo-app"}, config.service_names)
+        self.assertEqual({"development": ["demo-app:8000"], "production": []}, config.port_publishing)
+
+    def test_port_prompt_reserves_configured_ports_and_writes_only_confirmed_changes(self):
+        env = self.root / ".env"
+        old = "APP_PORT=9000 # keep this note\nPOSTGRES_HOST_PORT_5432=9000\nUNCHANGED=hello\n"
+        env.write_text(old)
+        ports = {"Publish ports in development (comma-separated, or none)": "app:8000,postgres:5432",
+                 "Publish ports in production (comma-separated, or none)": "app:8000",
+                 "Production host port for App HTTP (app) · 8000/TCP": "8500"}
+        flags = ("--framework", "generic", "--app", "main:app", "--server", "uvicorn", "--database", "postgres", "--python", "3.13")
+        with answers(["None"], confirms=[False], port_answers=ports, write=False):
+            code, output = self.run_init(*flags)
+        self.assertEqual(0, code, output.stderr)
+        self.assertIn("Initialization cancelled", output.stdout)
+        self.assertEqual(old, env.read_text())
+        self.assertFalse((self.root / "ship.json").exists())
+        with answers(["None"], confirms=[False], port_answers=ports):
+            code, output = self.run_init(*flags)
+        self.assertEqual(0, code, output.stderr)
+        self.assertIn("APP_PORT=9000 # keep this note", env.read_text())
+        self.assertIn("POSTGRES_HOST_PORT_5432=9001", env.read_text())
+        self.assertIn("UNCHANGED=hello", env.read_text())
+        self.assertIn('APP_PORT="8500"', (self.root / ".env.production").read_text())
 
     def test_choose_services_reopens_the_full_picker_after_selecting_none(self):
         with answers(["database", "None", "Choose services", "broker", "RabbitMQ"], confirms=[False]):

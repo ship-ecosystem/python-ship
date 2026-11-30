@@ -87,3 +87,28 @@ def available_ports(services: dict[str, Any], *, production: bool) -> dict[str, 
                 if port:
                     available.setdefault(port.id, port)
     return available
+
+
+def suggest_ports(preferences: dict[str, tuple[int, str, bool]], claimed: set[tuple[str, int]]) -> dict[str, int]:
+    """Keep configured ports and reserve other defaults before shifting collisions."""
+    from .config import ConfigError
+
+    reserved = set(claimed)
+    suggestions: dict[str, int] = {}
+    for key in sorted(preferences, key=lambda item: not preferences[item][2]):
+        number, protocol, _ = preferences[key]
+        if (protocol, number) not in reserved:
+            suggestions[key] = number
+            reserved.add((protocol, number))
+    for key, (number, protocol, _) in preferences.items():
+        if key in suggestions:
+            continue
+        for offset in range(1, 65535):
+            candidate = (number + offset - 1) % 65535 + 1
+            if (protocol, candidate) not in reserved:
+                suggestions[key] = candidate
+                reserved.add((protocol, candidate))
+                break
+        else:
+            raise ConfigError(f"No host ports are available for another {protocol.upper()} mapping.")
+    return suggestions

@@ -46,7 +46,25 @@ def append_missing(path: Path, values: dict[str, str], *, private: bool = False)
     return missing
 
 
-def ensure_environment(config: ShipConfig, root: Path) -> None:
+def update_settings(path: Path, values: dict[str, str], *, private: bool = False) -> None:
+    """Update explicitly chosen values while preserving other assignments and comments."""
+    append_missing(path, values, private=private)
+    current_values = read_env(path)
+    changed = {key: value for key, value in values.items() if current_values.get(key) != value}
+    if not changed:
+        return
+    current = path.read_text(encoding="utf-8")
+    for key, value in changed.items():
+        assignment = re.compile(rf"^([ \t]*(?:export[ \t]+)?{re.escape(key)}[ \t]*=[ \t]*)[^\n]*", re.MULTILINE)
+        matches = list(assignment.finditer(current))
+        if matches:
+            match = matches[-1]
+            comment = re.search(r"[ \t]+#.*$", match[0])
+            current = current[:match.start()] + match[1] + value + (comment[0] if comment else "") + current[match.end():]
+    path.write_text(current, encoding="utf-8")
+
+
+def ensure_environment(config: ShipConfig, root: Path, host_ports: dict[str, dict[str, str]] | None = None) -> None:
     development = development_settings(config, root)
     (root / ".env.example").touch(exist_ok=True)
     append_missing(root / ".env.example", development)
@@ -60,6 +78,10 @@ def ensure_environment(config: ShipConfig, root: Path) -> None:
     production = build_compose(config, root, production=True, registry=registry)
     required = set(required_variables(production)) | set(release_description(registry.adapter(config), config, root).get("requiredEnv", []))
     append_missing(root / ".env.production", dict.fromkeys(required, ""), private=True)
+    if host_ports:
+        for filename in (".env", ".env.example"):
+            update_settings(root / filename, host_ports["development"], private=filename == ".env")
+        update_settings(root / ".env.production", host_ports["production"], private=True)
 
 
 def environment_warnings(config: ShipConfig, root: Path) -> list[str]:

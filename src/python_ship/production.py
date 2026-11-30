@@ -11,6 +11,7 @@ REQUIRED = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?\?")
 # would give every project that forgot the same, publicly known credential.
 DEVELOPMENT_DEFAULTS = frozenset({
     "ship", "rootship", "secret", "rootsecret", "shiproot123", "shipsecret123", "shipsecret", "shipsecretplaceholder", "shipsearchkey", "ship-centrifugo-api-key", "ship-centrifugo-token-secret", "changeme", "0" * 64,
+    "ship-mercure-development-secret-only",
 })
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 

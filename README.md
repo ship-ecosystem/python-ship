@@ -423,6 +423,12 @@ current selection, so pressing Enter keeps it. Settings such as `publishPorts`,
 `ship.json`. It reads the old file leniently, so one invalid field doesn't
 discard the rest.
 
+Init groups new settings in `.env`, `.env.example` and `.env.production`
+and reports the keys it adds or updates. It leaves application credentials
+blank in the example and production templates and omits development-only
+tool settings from the production template. Existing user values stay in
+place unless you explicitly choose a new host port.
+
 Unlike PHP Ship, re-running `ship init` keeps your `ship/Dockerfile`: it is
 yours to edit. `ship init --force` replaces it with the version matching the
 installed python-ship — commit or back up your edits first. Ship records the

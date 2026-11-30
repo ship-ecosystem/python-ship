@@ -3,11 +3,32 @@ from unittest.mock import patch
 
 from python_ship.config import ShipConfig
 from python_ship.environment import ensure_environment
+from python_ship.production import read_env
 from python_ship.wizard import Wizard
 from tests.helpers import ProjectTestCase, captured, no_uv_prompt
 
 
 class EnvironmentTests(ProjectTestCase):
+    def test_templates_explain_defaults_and_keep_local_credentials_and_tools_private(self):
+        self.copy_fixture("django_app")
+        (self.root / ".env").write_text("PROJECT_TOKEN=local-secret\nVITE_PORT=5180\n")
+        config = ShipConfig(framework="django", app="project.asgi:application",
+                            services={"database": "mysql", "frontend": "node", "testing": "selenium"})
+        ensure_environment(config, self.root)
+        development = read_env(self.root / ".env")
+        example = read_env(self.root / ".env.example")
+        production = read_env(self.root / ".env.production")
+        self.assertEqual("project.settings", development["DJANGO_SETTINGS_MODULE"])
+        self.assertEqual("5180", development["VITE_PORT"])
+        self.assertEqual("rootship", development["DB_ROOT_PASSWORD"])
+        self.assertEqual("", example["DB_ROOT_PASSWORD"])
+        self.assertEqual("", example["PROJECT_TOKEN"])
+        self.assertEqual("", production["PROJECT_TOKEN"])
+        self.assertEqual("mysql", production["DB_HOST"])
+        self.assertNotIn("VITE_PORT", production)
+        self.assertNotIn("SELENIUM_REMOTE_URL", production)
+        self.assertIn("# Database", (self.root / ".env.example").read_text())
+
     def test_preserves_values_comments_and_appends_empty_production_credentials(self):
         (self.root / ".env").write_text("# local choice\nDB_PASSWORD=custom-password\n# DB_HOST=old\n")
         (self.root / ".env.production").write_text("# production\nDB_PASSWORD=production-password\n")

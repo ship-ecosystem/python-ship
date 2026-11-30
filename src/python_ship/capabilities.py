@@ -1,8 +1,10 @@
 """Optional adapter capabilities, shared by initialization, validation and releases."""
 from pathlib import Path
+import re
 from typing import Any
 
 from .config import ConfigError, ShipConfig, http_problem, process_problem
+from .contracts import ShipEnvironment
 from .production import DEVELOPMENT_DEFAULTS, read_env
 
 
@@ -16,10 +18,20 @@ def release_description(adapter: Any, config: ShipConfig, root: Path) -> dict[st
     problem = http_problem({"port": 8000, "role": "site", "health": result.get("health"), "urlSetting": result.get("urlSetting")})
     if problem:
         raise ConfigError(problem)
-    import re
     if not isinstance(result.get("requiredEnv", []), list) or any(
             not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) for key in result.get("requiredEnv", [])):
         raise ConfigError("Adapter requiredEnv must list setting names.")
+    return result
+
+
+def environment_defaults(adapter: Any, config: ShipConfig, root: Path, environment: ShipEnvironment) -> dict[str, str]:
+    hook = getattr(adapter, "environment_defaults", None)
+    if hook is None:
+        return {}
+    result = hook(config, root, environment)
+    if not isinstance(result, dict) or any(not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+                                           or not isinstance(value, str) for key, value in result.items()):
+        raise ConfigError(f"Adapter {adapter.key!r} environment defaults must map variable names to strings.")
     return result
 
 

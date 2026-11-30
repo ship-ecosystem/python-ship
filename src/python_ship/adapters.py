@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from .config import ShipConfig
-from .contracts import Interface
+from .contracts import Interface, ShipEnvironment
 
 TARGET = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\(\))?")
 # Directories never searched when detecting a project's app module.
@@ -186,6 +186,16 @@ class DjangoAdapter(PythonCapabilities):
 
     def detect(self, project_root: Path) -> bool:
         return (project_root / "manage.py").is_file()
+
+    def environment_defaults(self, config: ShipConfig, root: Path, environment: ShipEnvironment) -> dict[str, str]:
+        for path in (module_file(root, config.app), root / "manage.py"):
+            if not path.is_file():
+                continue
+            found = re.search(r"""DJANGO_SETTINGS_MODULE['"]\s*,\s*['"]([\w.]+)['"]""",
+                              path.read_text(encoding="utf-8", errors="replace"))
+            if found:
+                return {"DJANGO_SETTINGS_MODULE": found[1]}
+        return {}
 
     def default_app(self, project_root: Path) -> str | None:
         manage = project_root / "manage.py"

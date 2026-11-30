@@ -23,7 +23,7 @@ from .config import (
     ShipConfig,
 )
 from .contracts import FrameworkAdapter
-from .environment import ensure_environment, environment_warnings
+from .environment import ENV_FILES, ensure_environment, environment_warnings, setting_changes
 from .plugins import Registry, load_extensions, supports_named_instances
 from .ports import Port, available_ports, port_number, suggest_ports
 from .production import read_env
@@ -607,7 +607,11 @@ def _run_init(root: Path, options: InitOptions) -> int:
     config.write(root)
     ensure_dockerignore(root)
     ensure_gitignore(root)
+    previous_settings = {filename: read_env(root / filename) for filename in ENV_FILES}
     ensure_environment(config, root, host_ports)
+    if options.interactive:
+        for line in setting_changes(root, previous_settings):
+            typer.echo(line)
     for message in environment_warnings(config, root):
         typer.echo(f"ship: warning: {message}", err=True)
     if not published:

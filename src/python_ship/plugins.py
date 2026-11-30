@@ -23,7 +23,7 @@ _REQUIRED = {
     "service": ("compose_fragment", "app_environment"),
     "server": ("development_command", "production_command"),
 }
-_OPTIONAL = {"adapter": ("app_environment", "describe_release", "suggest_processes", "services"),
+_OPTIONAL = {"adapter": ("app_environment", "describe_release", "suggest_processes", "services", "environment_defaults"),
              "service": ("database_shell", "validate", "http_endpoints"), "server": ()}
 
 

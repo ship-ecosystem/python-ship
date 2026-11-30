@@ -1,6 +1,7 @@
 """The `ship` command line: argument forwarding, exit codes and Docker invocation."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -254,7 +255,16 @@ class ConfigTestCommandTests(ProjectTestCase):
         self.assertEqual(0, self.init("--app", "main:app"))
         with captured() as output:
             self.assertEqual(0, self.ship("config:test"))
+        self.assertIn("Ship configuration check", output.stdout)
         self.assertIn("both Compose models are valid", output.stdout)
+
+    def test_warnings_are_grouped_without_failing_the_check(self):
+        self.assertEqual(0, self.init("--app", "main:app", "--cache", "redis"))
+        (self.root / ".env.example").write_text("")
+        with captured() as output:
+            self.assertEqual(0, self.ship("check"))
+        self.assertIn("Warnings", output.stderr)
+        self.assertIn(".env.example is missing REDIS_URL", output.stderr)
 
     def test_reports_schema_stub_adapter_service_and_credential_problems_together(self):
         (self.root / "ship.json").write_text(json.dumps({"framework": "", "app": "", "python": "bad", "services": [], "extra": True}))
@@ -301,17 +311,41 @@ class DoctorTests(ProjectTestCase):
         ))
         with fake_docker(stdout=crashed), captured() as output:
             self.assertEqual(1, self.ship("doctor"))
+        self.assertIn("Needs attention", output.stderr)
         self.assertIn("app is exited", output.stderr)
         self.assertIn("ship logs SERVICE", output.stderr)
         self.assertIn(f"python-ship {__version__}", output.stdout)
         healthy = "\n".join(json.dumps(record) for record in (
             {"Service": "app", "State": "running", "Publishers": [{"TargetPort": 8000, "PublishedPort": 18000, "Protocol": "tcp"}]},
-            {"Service": "postgres", "State": "running", "Health": "healthy"},
+            {"Service": "postgres", "State": "running", "Health": "healthy", "Image": "custom/postgres:test"},
         ))
         with fake_docker(stdout=healthy), captured() as output:
             self.assertEqual(0, self.ship("doctor"))
-        self.assertIn("postgres: built from a Dockerfile", output.stdout)
+        for field in ("Ship doctor", "Published stubs", "Development services", "Health", "Image or build source",
+                      "Published ports", "custom/postgres:test", "*:18000 → 8000/tcp"):
+            self.assertIn(field, output.stdout)
         self.assertIn("http://127.0.0.1:18000", output.stdout)
+        self.assertNotIn("\x1b[", output.stdout + output.stderr)
+
+    def test_colored_service_states_and_no_color(self):
+        unhealthy = json.dumps([
+            {"Service": "app", "State": "running", "Health": "starting"},
+            {"Service": "postgres", "State": "running", "Health": "unhealthy"},
+        ])
+        for no_color in (False, True):
+            environment = {key: value for key, value in os.environ.items() if key != "NO_COLOR"}
+            environment["TERM"] = "xterm"
+            if no_color:
+                environment["NO_COLOR"] = "1"
+            with self.subTest(no_color=no_color), patch.dict(os.environ, environment, clear=True), \
+                    fake_docker(stdout=unhealthy), captured() as output, patch.object(output.out, "isatty", return_value=True):
+                self.assertEqual(1, self.ship("doctor"))
+            if no_color:
+                self.assertNotIn("\x1b[", output.stdout)
+            else:
+                for styled_state in ("\x1b[32mrunning", "\x1b[33mstarting", "\x1b[31munhealthy"):
+                    self.assertIn(styled_state, output.stdout)
+            self.assertNotIn("\x1b[", output.stderr)
 
     def test_does_not_require_production_credentials(self):
         healthy = json.dumps([{"Service": "app", "State": "running", "Publishers": [{"TargetPort": 8000, "PublishedPort": 8000}]},

@@ -24,7 +24,7 @@ from uuid import uuid4
 import typer
 from typer.core import TyperGroup
 
-from . import __version__
+from . import __version__, terminal
 from .build_environment import build_problems
 from .capabilities import release_description, required_setting_problems, setup_advice
 from .compose import (
@@ -44,7 +44,7 @@ from .contracts import ShipEnvironment
 from .environment import environment_warnings
 from .image_build import build_images, built_stack_prefix, run_pull_args
 from .init import InitOptions, ensure_dockerignore, ensure_gitignore, interactive_terminal, run_init
-from .layout import docker_directory, docker_path
+from .layout import docker_directory
 from .mutagen import enabled as mutagen_enabled
 from .mutagen import start as start_mutagen
 from .mutagen import stop as stop_mutagen
@@ -54,7 +54,6 @@ from .production import credential_problems, read_env
 from .release import TAG_PATTERN, assemble_release, destination_for, plan_images, source_metadata
 from .runtime import records, status, wait_for_stack
 from .stubs import asset_problems, production_stub_problem, published_version, stub_problems, stub_version_warning
-from .terminal import command_name
 from .uv import UV_VERSION
 
 OVERRIDE_FILES = (
@@ -80,7 +79,7 @@ class ShipHelpGroup(TyperGroup):
                 continue
             group = getattr(command, "rich_help_panel", None) or "Other commands"
             summary = command.get_short_help_str(max(20, formatter.width - 24))
-            groups.setdefault(group, []).append((command_name(name), summary))
+            groups.setdefault(group, []).append((terminal.command_name(name), summary))
         for group, rows in groups.items():
             if rows:
                 with formatter.section(group):
@@ -113,10 +112,6 @@ def proxy_tail(command: str, count: int) -> list[str]:
 
 def fail(message: str) -> NoReturn:
     raise ConfigError(message)
-
-
-def warn(message: str) -> None:
-    typer.echo(f"ship: warning: {message}", err=True)
 
 
 def require_docker() -> None:
@@ -269,7 +264,7 @@ def execute(action: Callable[[], int]) -> int:
     try:
         return action()
     except (ConfigError, OSError) as exc:
-        typer.echo(f"ship: {exc}", err=True)
+        terminal.error(str(exc))
         return 1
 
 
@@ -347,7 +342,7 @@ def build_production(project: Path, config: ShipConfig, tag: str) -> tuple[dict[
     code = build_images(command, project, f"Building production images for {config.name or project.name}…",
                         verbose=_verbose_builds.get(), env=environment)
     if code != 0:
-        typer.echo("ship: Building the production images failed; see the Docker output above.", err=True)
+        terminal.error("Building the production images failed. See the Docker output above.")
         raise typer.Exit(code)
     return planned, images
 
@@ -509,19 +504,19 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
     def config_test_command() -> int:
         """Validate settings and Compose models without Docker (alias: config:test)."""
         def action() -> int:
+            terminal.heading("Ship configuration check")
             project = root()
             problems = config_problems(project)
-            for problem in problems:
-                typer.echo(f"ship: {problem}", err=True)
             if problems:
-                typer.echo(f"ship: {len(problems)} problem{'s' if len(problems) != 1 else ''} found.", err=True)
+                terminal.diagnostics("Problems", problems)
+                terminal.error(f"{len(problems)} problem{'s' if len(problems) != 1 else ''} found.")
                 return 1
-            for message in environment_warnings(read_config(project), project):
-                warn(message)
+            warnings = environment_warnings(read_config(project), project)
             warning = stub_version_warning(project)
             if warning:
-                warn(warning)
-            typer.echo("ship.json, Docker files and both Compose models are valid.")
+                warnings.append(warning)
+            terminal.diagnostics("Warnings", warnings, color=typer.colors.YELLOW)
+            terminal.success("ship.json, Docker files and both Compose models are valid.")
             return 0
         return execute(action)
 
@@ -531,8 +526,8 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         def action() -> int:
             project = root()
             _, images = build_production(project, read_config(project), "local")
-            for image in images:
-                typer.echo(f"Built {image['image']} ({', '.join(image['services'])})")
+            terminal.table("Production images built", ("Image", "Services"),
+                           [(image["image"], ", ".join(image["services"])) for image in images])
             return 0
         return execute(action)
 
@@ -559,7 +554,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             source = source_metadata(project)
             model, _ = build_production(project, config, chosen)
             destination = assemble_release(project, config, model, chosen, force=force, no_env=no_env, source=source)
-            typer.echo(f"Release ready at {destination}")
+            terminal.success(f"Release ready at {destination}")
             return 0
         return execute(action)
 
@@ -609,7 +604,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             # Only the generated frontend image changes; preserve the application Dockerfile.
             from .package_managers import node_dockerfile
             (docker_directory(project) / "node/Dockerfile").write_text(node_dockerfile(project, config.node))
-            typer.echo("Package manager updated. Review the lockfile, then ship up to rebuild the frontend container.")
+            terminal.success("Package manager updated. Review the lockfile, then run `ship up` to rebuild the frontend container.")
             return 0
         return execute(action)
 
@@ -650,7 +645,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             return 0
         selected = cast(TyperGroup, parent.command).get_command(parent, command)
         if selected is None:
-            typer.echo(f"ship: No such command {command!r}.", err=True)
+            terminal.error(f"No such command {command!r}.")
             return 2
         with selected.make_context(command, [], parent=parent, resilient_parsing=True) as child:
             typer.echo(selected.get_help(child))
@@ -694,10 +689,10 @@ def up() -> int:
         fail(" ".join(problems))
     warning = stub_version_warning(project)
     if warning:
-        warn(warning)
+        terminal.warning(warning)
     for item in setup_advice(config, project):
         if item.before_up:
-            warn(item.message)
+            terminal.warning(item.message)
     prefix = compose_prefix(project, config, regenerate=True)
     # A session left by an earlier container must go before Compose recreates it.
     stop_mutagen(project, required=mutagen_enabled())
@@ -718,8 +713,8 @@ def up() -> int:
             raise
     port = wait_for_stack(prefix, {name for name, service in model["services"].items() if not service.get("profiles")},
                           config.app_service, require_port=app_port_expected(config))
-    typer.echo(f"The stack is running: http://127.0.0.1:{port}" if port else
-               "The stack is running. The app is available on the Docker network.")
+    terminal.success(f"The stack is running: http://127.0.0.1:{port}" if port else
+                     "The stack is running. The app is available on the Docker network.")
     return 0
 
 
@@ -781,20 +776,26 @@ def app_port_expected(config: ShipConfig) -> bool:
 
 
 def doctor() -> int:
+    terminal.heading("Ship doctor")
     project = root()
     problems = config_problems(project, production=False)
-    for problem in problems:
-        typer.echo(f"ship: {problem}", err=True)
     if problems:
+        terminal.diagnostics("Configuration problems", problems)
         return 1
     config = read_config(project)
     model = build_compose(config, project)
-    typer.echo(f"python-ship {__version__}; project {model['name']}; Python {config.python}; "
-               f"framework {config.framework}; server {server_for(config, project).key}")
-    typer.echo(f"Published {docker_path(project, 'Dockerfile')}: python-ship {published_version(project) or 'unknown'}")
+    terminal.table("Project", ("Setting", "Value"), [
+        ("Name", model["name"]),
+        ("Python", config.python),
+        ("Node.js", config.node),
+        ("Framework", config.framework),
+        ("Server", server_for(config, project).key),
+        ("Ship", f"python-ship {__version__}"),
+        ("Published stubs", published_version(project) or "Unknown"),
+    ])
     warning = stub_version_warning(project)
     if warning:
-        warn(warning)
+        terminal.warning(warning)
     prefix = existing_compose_prefix(project)
     result = subprocess.run(prefix + ["ps", "--all", "--format", "json"], cwd=project, capture_output=True, text=True, check=False)
     if result.returncode != 0:
@@ -802,21 +803,24 @@ def doctor() -> int:
     found = records(result.stdout)
     fatal, pending, port = status(found, {name for name, service in model["services"].items() if not service.get("profiles")},
                                   config.app_service, require_port=app_port_expected(config))
+    rows = []
     for name, service in model["services"].items():
         record = found.get(name, {})
-        health = record.get("Health")
-        ports = [f"{port.get('URL') or '*'}:{port['PublishedPort']} → {port.get('TargetPort')}/{port.get('Protocol', 'tcp')}"
-                 for port in record.get("Publishers") or [] if port.get("PublishedPort")]
-        typer.echo(f"{name}: {service.get('image', 'built from ' + service.get('build', {}).get('dockerfile', 'a Dockerfile'))}; "
-                   f"{record.get('State', 'missing')}" + (f"; health {health}" if health else "")
-                   + (f"; {', '.join(ports)}" if ports else ""))
+        source = record.get("Image") or service.get("image")
+        if not source:
+            source = service.get("build", {}).get("dockerfile", "Built from a Dockerfile")
+        ports = [
+            f"{binding.get('URL') or '*'}:{binding['PublishedPort']} → {binding.get('TargetPort')}/{binding.get('Protocol', 'tcp')}"
+            for binding in record.get("Publishers") or [] if binding.get("PublishedPort")
+        ]
+        rows.append((name, record.get("State") or "missing", record.get("Health") or "—", source, ", ".join(ports) or "—"))
+    terminal.table("Development services", ("Service", "State", "Health", "Image or build source", "Published ports"), rows)
     if fatal or pending:
-        for problem in (*fatal, *pending):
-            typer.echo(f"ship: {problem}", err=True)
-        typer.echo("ship: run `ship logs SERVICE` to see why, then `ship up` to rebuild or restart the stack.", err=True)
+        terminal.diagnostics("Needs attention", [*fatal, *pending])
+        terminal.note("Run `ship logs SERVICE` for details, then `ship up` to rebuild or restart the stack.", err=True)
         return 1
-    typer.echo(f"Every service is running. App URL: http://127.0.0.1:{port}" if port else
-               "Every service is running. The app is available on the Docker network.")
+    terminal.success(f"Every service is running. App URL: http://127.0.0.1:{port}" if port else
+                     "Every service is running. The app is available on the Docker network.")
     return 0
 
 

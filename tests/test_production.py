@@ -74,7 +74,9 @@ class BuildCommandTests(ProjectTestCase):
         self.assertEqual(model["services"]["app"]["image"], model["services"]["worker"]["image"])
         self.assertTrue(model["services"]["app"]["image"].endswith("-app:local"))
         self.assertFalse((self.root / "docker/ship" / "docker-compose.generated.yml").exists())
-        self.assertIn("-app:local (app, worker)", output.stdout)
+        self.assertIn("Production images built", output.stdout)
+        self.assertIn(model["services"]["app"]["image"], output.stdout)
+        self.assertIn("app, worker", output.stdout)
 
     def test_override_file_never_reaches_production(self):
         (self.root / "docker-compose.override.yml").write_text("services: {}\n")

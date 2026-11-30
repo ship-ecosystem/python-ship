@@ -45,10 +45,13 @@ class WizardTerminalTests(ProjectTestCase):
                         os.close(slave)
 
     def test_back_and_cancel_restore_terminal_and_write_nothing(self):
+        import fcntl
         import pty
         import select
+        import struct
         import termios
         master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         before = termios.tcgetattr(slave)
         process = subprocess.Popen([sys.executable, "-m", "python_ship", "--project-directory", str(self.root), "init"],
             stdin=slave, stdout=slave, stderr=slave, env={**os.environ, "TERM": "xterm-256color", "CI": ""})
@@ -66,6 +69,12 @@ class WizardTerminalTests(ProjectTestCase):
             until(b"Project name")
             os.write(master, b"\r")
             until(b"Select a framework")
+            guide = "↑↓ Move · Enter Choose · Ctrl+U Back"
+            until(guide.encode())
+            frame = output[output.index(b"Select a framework"):]
+            visible = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", frame).decode()
+            self.assertIn("\n" + guide.center(80).rstrip(), visible)
+            self.assertLess(visible.index("Plain ASGI or WSGI app"), visible.index(guide))
             os.write(master, b"\x15")
             until(b"Project name", 2)
             os.write(master, b"\x03")

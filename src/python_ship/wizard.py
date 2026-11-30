@@ -2,6 +2,7 @@
 from contextvars import ContextVar
 import os
 import sys
+from textwrap import fill
 from typing import Any
 
 import typer
@@ -38,7 +39,11 @@ class Wizard:
                 return value
             self.answers = self.answers[:self.cursor]
         if self.rich:
+            from prompt_toolkit.application import get_app
+            from prompt_toolkit.filters import IsDone
             from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
+            from prompt_toolkit.layout import ConditionalContainer, FormattedTextControl, HSplit, Window
+            from prompt_toolkit.layout.containers import WindowAlign
             from prompt_toolkit.styles import Style
             import questionary
             bindings = KeyBindings()
@@ -51,26 +56,32 @@ class Wizard:
             style = Style.from_dict({
                 "qmark": f"noinherit {accent}bold", "question": "noinherit bold", "answer": f"noinherit {green}bold",
                 "pointer": f"noinherit {accent}bold", "highlighted": f"noinherit {accent}bold",
-                "selected": f"noinherit {green}", "instruction": "noinherit dim",
-                "bottom-toolbar": "noinherit", "bottom-toolbar.text": "noinherit dim",
+                "selected": f"noinherit {green}", "shortcut-guide": "noinherit dim",
             })
             back_hint = " · Ctrl+U Back" if self.cursor else ""
             if kind == "select":
                 question = questionary.select(label, choices=[questionary.Choice(text, value=key) for key, text in (choices or {}).items()],
-                                              default=default, style=style, qmark="◆", pointer="›",
-                                              instruction=f"  ↑↓ Move · Enter Choose{back_hint}")
+                                              default=default, style=style, qmark="◆", pointer="›", instruction=" ")
+                guide = "↑↓ Move · Enter Choose"
             elif kind == "confirm":
-                hint = "Y/n" if default else "y/N"
-                question = questionary.confirm(label, default=bool(default), style=style, qmark="◆",
-                                               instruction=f"  [{hint}]{back_hint} ")
+                question = questionary.confirm(label, default=bool(default), style=style, qmark="◆", instruction="")
+                guide = "Y / N · Enter Yes" if default else "Y / N · Enter No"
             elif kind == "checkbox":
                 question = questionary.checkbox(
                     label, choices=[questionary.Choice(text, value=key, checked=key in default) for key, text in (choices or {}).items()],
-                    style=style, qmark="◆", pointer="›", instruction=f"  ↑↓ Move · Space Toggle · Enter Continue{back_hint}",
+                    style=style, qmark="◆", pointer="›", instruction="",
                 )
+                guide = "↑↓ Move · Space Toggle · Enter Continue"
             else:
-                question = questionary.text(label, default=str(default or ""), style=style, qmark="◆",
-                                            instruction=f"Enter Continue{back_hint}")
+                question = questionary.text(label, default=str(default or ""), style=style, qmark="◆")
+                guide = "Enter Continue"
+            def shortcut_text() -> str:
+                return fill(guide + back_hint, width=max(1, get_app().output.get_size().columns))
+
+            footer = Window(FormattedTextControl(shortcut_text), align=WindowAlign.CENTER,
+                            style="class:shortcut-guide", wrap_lines=True, dont_extend_height=True)
+            layout = question.application.layout
+            layout.container = HSplit([layout.container, ConditionalContainer(footer, filter=~IsDone())])
             question.application.key_bindings = merge_key_bindings([item for item in [question.application.key_bindings, bindings] if item is not None])
             value = question.unsafe_ask()
         elif kind == "confirm":

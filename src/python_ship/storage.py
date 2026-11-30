@@ -36,6 +36,7 @@ class GarageService:
 
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         return {context.service_name: {
+            "expose": [3900, 3903],
             "build": {
                 "context": "./ship/garage",
                 "dockerfile": "Dockerfile",
@@ -77,6 +78,7 @@ class SeaweedFSService:
 
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         return {context.service_name: {
+            "expose": [8333, 8888],
             "build": {
                 "context": ".",
                 "dockerfile_inline": "FROM ghcr.io/chrislusf/seaweedfs:4.47\nRUN apk upgrade --no-cache\n",
@@ -89,7 +91,8 @@ class SeaweedFSService:
             },
             "volumes": [f"{context.resource_name}_data:/data"],
             "healthcheck": {
-                **_healthcheck(["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9333/cluster/status"]),
+                **_healthcheck(["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status"
+                                " && wget -q -O /dev/null http://127.0.0.1:8888/readyz"]),
                 "interval": "10s", "retries": 10,
             },
         }}
@@ -108,6 +111,7 @@ class RustFSService:
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         return {context.service_name: {
             "image": "rustfs/rustfs:1.0.6",
+            "expose": [9000],
             "environment": {
                 "RUSTFS_ACCESS_KEY": context.setting("AWS_ACCESS_KEY_ID", "ship"),
                 "RUSTFS_SECRET_KEY": context.credential("AWS_SECRET_ACCESS_KEY", "shipsecret"),
@@ -132,6 +136,7 @@ class SiloService:
         suffix = "-distroless" if context.config.silo_image == "distroless" else ""
         model: dict[str, Any] = {
             "image": f"pgsty/silo:{self.release}{suffix}",
+            "expose": [9000, 9001],
             "command": ["server", "/data", "--console-address", ":9001"],
             "environment": {
                 "MINIO_ROOT_USER": context.setting("AWS_ACCESS_KEY_ID", "ship"),

@@ -32,6 +32,7 @@ class PostgresService:
 
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         return {context.service_name: {
+            "expose": [5432],
             "build": {
                 "context": ".",
                 "dockerfile_inline": "FROM postgres:18.7-alpine\nRUN apk upgrade --no-cache\n",
@@ -75,6 +76,7 @@ class MySqlService:
 
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         return {context.service_name: {
+            "expose": [3306],
             "build": {
                 "context": ".",
                 "dockerfile_inline": "FROM mysql:9.7.4\nRUN microdnf --disablerepo='mysql*' -y upgrade && microdnf clean all\n",
@@ -117,6 +119,7 @@ class RedisService:
         # RDB snapshots plus an append-only log: losing sessions on a redeploy logs out every user.
         return {context.service_name: {
             "image": "redis:8.10.3-alpine3.23",
+            "expose": [6379],
             "command": ["redis-server", "--save", "60", "1", "--appendonly", "yes"],
             "volumes": [f"{context.resource_name}_data:/data"],
             "healthcheck": _healthcheck(["CMD", "redis-cli", "ping"]),
@@ -135,7 +138,7 @@ class MailpitService:
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         if context.production:
             return {}
-        model: dict[str, Any] = {"image": "axllent/mailpit:v1.34.0"}
+        model: dict[str, Any] = {"image": "axllent/mailpit:v1.34.0", "expose": [1025, 8025]}
         # Only the default instance publishes its web UI, so named instances never collide on a host port.
         if context.instance_name is None:
             model["ports"] = ["127.0.0.1:${MAILPIT_WEB_PORT:-8025}:8025"]
@@ -154,6 +157,7 @@ class MeilisearchService:
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         return {context.service_name: {
             "image": "getmeili/meilisearch:v1.57.0",
+            "expose": [7700],
             "environment": {
                 "MEILI_MASTER_KEY": context.credential("MEILISEARCH_KEY", "shipsearchkey"),
                 "MEILI_NO_ANALYTICS": "true",
@@ -182,9 +186,11 @@ class RabbitMQService:
     def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
         model: dict[str, Any] = {
             "image": "rabbitmq:4.4.1-management-alpine",
+            "expose": [5672, 15672],
             "environment": {
                 "RABBITMQ_DEFAULT_USER": context.setting("RABBITMQ_USER", "app"),
                 "RABBITMQ_DEFAULT_PASS": context.credential("RABBITMQ_PASSWORD", "ship"),
+                "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS": "-rabbitmq_management_agent disable_metrics_collector true",
             },
             "volumes": [f"{context.resource_name}_data:/var/lib/rabbitmq"],
             "healthcheck": _healthcheck(["CMD", "rabbitmq-diagnostics", "-q", "ping"],
@@ -202,6 +208,51 @@ class RabbitMQService:
                 f"{prefix}RABBITMQ_HOST": context.service_name, f"{prefix}RABBITMQ_PORT": "5672",
                 f"{prefix}RABBITMQ_USER": user, f"{prefix}RABBITMQ_PASSWORD": password,
                 f"{prefix}RABBITMQ_VHOST": "/"}
+
+
+class MercureService:
+    key = "mercure"
+    group = "broadcasting"
+    label = "Mercure (Server-Sent Events)"
+    development_secret = "ship-mercure-development-secret-only"
+    development_issuer = "http://localhost"
+    development_url = "http://localhost:8002/.well-known/mercure"
+
+    def app_environment(self, context: ServiceContext) -> dict[str, str]:
+        public_url = context.credential("MERCURE_PUBLIC_URL", self.development_url)
+        return {
+            "MERCURE_URL": f"http://{context.service_name}:80/.well-known/mercure",
+            "MERCURE_PUBLIC_URL": public_url,
+            "MERCURE_JWT_SECRET": context.credential("MERCURE_JWT_SECRET", self.development_secret),
+            "MERCURE_JWT_ISSUER": context.credential("MERCURE_JWT_ISSUER", self.development_issuer),
+            "VITE_MERCURE_HUB_URL": public_url,
+        }
+
+    def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
+        settings = self.app_environment(context)
+        directives = [
+            "protocol_version_compatibility 8",
+            f"resource_identifier {settings['MERCURE_PUBLIC_URL']}",
+            f"cors_origins {context.credential('MERCURE_ALLOWED_ORIGINS', '*')}",
+        ]
+        if not context.production:
+            directives.extend(["anonymous", "cookie_name mercure_access_token"])
+        return {context.service_name: {
+            "image": "dunglas/mercure:v1.1.6",
+            "environment": {
+                "SERVER_NAME": ":80",
+                "MERCURE_PUBLISHER_JWT_KEY": settings["MERCURE_JWT_SECRET"],
+                "MERCURE_SUBSCRIBER_JWT_KEY": settings["MERCURE_JWT_SECRET"],
+                "MERCURE_TRUSTED_ISSUERS": settings["MERCURE_JWT_ISSUER"],
+                "MERCURE_EXTRA_DIRECTIVES": "\n".join(directives),
+            },
+            "ports": ["${MERCURE_PORT:-8002}:80"],
+            "volumes": [f"{context.resource_name}_data:/data", f"{context.resource_name}_config:/config"],
+            "healthcheck": _healthcheck(["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/mercure/health/ready"]),
+        }}
+
+    def http_endpoints(self, context: ServiceContext) -> list[dict[str, Any]]:
+        return [{"port": 80, "role": "sse", "health": "/", "urlSetting": "MERCURE_PUBLIC_URL"}]
 
 
 class CeleryService:
@@ -289,6 +340,7 @@ class SeleniumService:
             return {}
         return {context.service_name: {
             "image": "selenium/standalone-chromium:4.53.0-20261120",
+            "expose": [4444],
             "shm_size": "2gb",
             "healthcheck": _healthcheck(
                 ["CMD-SHELL", "/opt/bin/check-grid.sh --host 127.0.0.1 --port 4444"],
@@ -318,6 +370,7 @@ class PlaywrightService:
         )
         return {context.service_name: {
             "image": f"mcr.microsoft.com/playwright:v{self.version}-noble",
+            "expose": [3000],
             "init": True,
             "user": "pwuser",
             "working_dir": "/home/pwuser",
@@ -370,6 +423,6 @@ class NodeService:
 
 _BUILTINS: list[ServiceDefinition] = [
     PostgresService(), MySqlService(), RedisService(), RabbitMQService(), CeleryService(), MailpitService(),
-    MeilisearchService(), SeleniumService(), PlaywrightService(), NodeService(), *BUILTIN_STORAGE, *BUILTIN_PORTABLE,
+    MeilisearchService(), MercureService(), SeleniumService(), PlaywrightService(), NodeService(), *BUILTIN_STORAGE, *BUILTIN_PORTABLE,
 ]
 BUILTIN_SERVICES: dict[str, ServiceDefinition] = {service.key: service for service in _BUILTINS}

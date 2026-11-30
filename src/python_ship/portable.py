@@ -7,6 +7,11 @@ from .contracts import ServiceContext, ServiceDefinition
 from .portable_data import PORTABLE_SERVICES
 from .production import read_env
 
+_EXPOSED_PORTS = {
+    "elasticsearch": [9200], "mariadb": [3306], "memcached": [11211], "mongodb": [27017],
+    "sqlserver": [1433], "typesense": [8108], "valkey": [6379],
+}
+
 
 class PortableService:
     def __init__(self, key: str):
@@ -37,6 +42,8 @@ class PortableService:
             return {}
         fragment = self._replace(deepcopy(raw), context)
         model = fragment[context.service_name]
+        if self.key in _EXPOSED_PORTS:
+            model["expose"] = list(_EXPOSED_PORTS[self.key])
         if self.key == "elasticsearch":
             base = model.pop("image")
             model["build"] = {

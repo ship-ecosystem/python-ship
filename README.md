@@ -193,6 +193,7 @@ read them — that stays your app's decision.
 | Elasticsearch (`elasticsearch`) | Authenticated single-node service, `ELASTICSEARCH_*` | An Elasticsearch client and suitable host resources |
 | Typesense (`typesense`) | Persistent service, `TYPESENSE_HOST`/`PORT`/`PROTOCOL`/`API_KEY` | A Typesense client and application collection schemas |
 | Centrifugo (`centrifugo`) | HTTP publishing API, token secret and WebSocket endpoint; optional Redis/Valkey engine | Application publishing/token logic and browser client; production origins and real credentials |
+| Mercure (`mercure`) | Server-Sent Events hub, `MERCURE_URL` for internal publishing, `MERCURE_PUBLIC_URL` for subscribers and JWT settings | Application JWT and event publishing logic. Set `MERCURE_JWT_SECRET`, `MERCURE_JWT_ISSUER`, `MERCURE_PUBLIC_URL` and `MERCURE_ALLOWED_ORIGINS` in production |
 | Cypress (`cypress`) | On-demand development browser container and internal base URL | Cypress tests/configuration; run `ship test` |
 | Redis (`redis`) | `REDIS_URL`; RDB snapshots plus an append-only log | `redis` |
 | RabbitMQ (`rabbitmq`, broker group) | `AMQP_URL`; management UI on `127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}` in development | A client such as `kombu` or `pika`, or just Celery |

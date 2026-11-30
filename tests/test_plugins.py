@@ -65,6 +65,18 @@ class LoaderTests(ProjectTestCase):
         self.assertNotIn("community", self.load(groups).services)
         self.assertIn("community", self.load(groups, "community").services)
 
+    def test_active_adapter_can_supply_its_own_services(self):
+        class AdapterWithService(CommunityAdapter):
+            def services(self):
+                return [CommunityService()]
+
+        groups = {"python_ship.adapters": [FakeEntryPoint("adp", AdapterWithService)]}
+        config = ShipConfig(framework="community", services={"queue": "community"}, extensions=["adp"])
+        self.assertNotIn("community", self.load(groups, "adp").services)
+        with entry_points_for(groups):
+            model = build_compose(config, self.root)
+        self.assertIn("community", model["services"])
+
     def test_all_three_kinds_load_and_instances_or_classes_work(self):
         groups = {
             "python_ship.services": [FakeEntryPoint("svc", CommunityService)],

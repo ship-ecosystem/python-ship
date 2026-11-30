@@ -23,7 +23,8 @@ _REQUIRED = {
     "service": ("compose_fragment", "app_environment"),
     "server": ("development_command", "production_command"),
 }
-_OPTIONAL = {"adapter": ("app_environment", "describe_release", "suggest_processes"), "service": ("database_shell", "validate", "http_endpoints"), "server": ()}
+_OPTIONAL = {"adapter": ("app_environment", "describe_release", "suggest_processes", "services"),
+             "service": ("database_shell", "validate", "http_endpoints"), "server": ()}
 
 
 def supports_named_instances(service: ServiceDefinition) -> bool:
@@ -137,6 +138,18 @@ def load_extensions(config: ShipConfig) -> Registry:
         target = targets[kind]
         _check(kind, selected, extension, target)
         target[extension.key] = extension
+    adapter = registry.adapters.get(config.framework)
+    providers = getattr(adapter, "services", None)
+    if providers is not None and adapter is not None:
+        try:
+            services = providers()
+        except Exception as exc:
+            raise ConfigError(f"Adapter {adapter.key!r} could not provide services: {exc}") from exc
+        if not isinstance(services, (list, tuple)):
+            raise ConfigError(f"Adapter {adapter.key!r} services() must return a list or tuple of providers.")
+        for service in services:
+            _check("service", adapter.key, service, registry.services)
+            registry.services[service.key] = service
     return registry
 
 

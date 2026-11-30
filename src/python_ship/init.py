@@ -361,6 +361,8 @@ def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
         server = select(f"Select a web server for this {interface.upper()} app", choices, server)
     registry.server(replace(base, server=server), interface)  # Rejects a server that can't run this app.
 
+    if framework != base.framework:
+        registry = load_extensions(replace(base, framework=framework))
     services, additional = _resolve_services(base, options, registry)
 
     silo_image = options.silo_image or base.silo_image

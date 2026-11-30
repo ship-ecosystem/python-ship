@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from python_ship.config import AdditionalService, ConfigError, ShipConfig
 from python_ship.contracts import ProvidesDatabaseShell, ServiceContext, ServiceDefinition, ShipEnvironment
+from python_ship.production import required_variables
 from python_ship.services import BUILTIN_SERVICES
 from tests.helpers import ProjectTestCase
 
@@ -15,7 +16,7 @@ GROUPS = {
     "mariadb": "database", "mongodb": "database", "sqlserver": "database",
     "valkey": "cache", "memcached": "cache", "elasticsearch": "search", "typesense": "search",
     "centrifugo": "broadcasting", "cypress": "testing", "postgres": "database", "mysql": "database", "redis": "cache", "rabbitmq": "broker", "celery": "tasks",
-    "mailpit": "mail", "meilisearch": "search",
+    "mailpit": "mail", "meilisearch": "search", "mercure": "broadcasting",
     "selenium": "testing", "playwright": "testing", "node": "frontend",
     "garage": "storage", "seaweedfs": "storage", "rustfs": "storage", "silo": "storage",
 }
@@ -23,6 +24,19 @@ DEVELOPMENT_ONLY = {"mailpit", "selenium", "playwright", "cypress", "node"}
 
 
 class CatalogTests(ProjectTestCase):
+    def test_mercure_uses_renamed_dns_and_requires_production_settings(self):
+        config = ShipConfig(services={"broadcasting": "mercure"}, service_names={"mercure": "events"},
+                            external_network="proxy", port_publishing={"development": ["events:80"], "production": []})
+        dev = self.model(config)
+        prod = self.model(config, production=True)
+        self.assertEqual("http://events:80/.well-known/mercure", dev["services"]["app"]["environment"]["MERCURE_URL"])
+        self.assertEqual(["127.0.0.1:${MERCURE_PORT:-8002}:80"], dev["services"]["events"]["ports"])
+        self.assertIn("anonymous", dev["services"]["events"]["environment"]["MERCURE_EXTRA_DIRECTIVES"])
+        self.assertNotIn("anonymous", prod["services"]["events"]["environment"]["MERCURE_EXTRA_DIRECTIVES"])
+        self.assertEqual(["default", "external_0"], prod["services"]["events"]["networks"])
+        self.assertLessEqual({"MERCURE_JWT_SECRET", "MERCURE_JWT_ISSUER", "MERCURE_PUBLIC_URL", "MERCURE_ALLOWED_ORIGINS"},
+                             set(required_variables(prod)))
+
     def context(self, key, *, production=False, instance=None, config=None):
         service = BUILTIN_SERVICES[key]
         name = f"{key}-{instance}" if instance else key

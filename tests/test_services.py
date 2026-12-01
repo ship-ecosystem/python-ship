@@ -171,6 +171,10 @@ class CatalogTests(ProjectTestCase):
                          service.app_environment(context)["AMQP_URL"])
         _, production = self.context("rabbitmq", production=True)
         self.assertNotIn("ports", service.compose_fragment(production)["rabbitmq"])
+        for current in (context, production):
+            arguments = service.compose_fragment(current)["rabbitmq"]["environment"]["RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS"]
+            self.assertIn("-rabbitmq_management_agent disable_metrics_collector true", arguments)
+            self.assertIn("-rabbitmq_management disable_stats true enable_queue_totals true", arguments)
 
     def test_celery_brokers_and_result_backends(self):
         amqp = "amqp://${RABBITMQ_USER:-app}:${RABBITMQ_PASSWORD:-ship}@rabbitmq:5672//"

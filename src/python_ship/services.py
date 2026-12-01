@@ -192,7 +192,10 @@ class RabbitMQService:
             "environment": {
                 "RABBITMQ_DEFAULT_USER": context.setting("RABBITMQ_USER", "app"),
                 "RABBITMQ_DEFAULT_PASS": context.credential("RABBITMQ_PASSWORD", "ship"),
-                "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS": "-rabbitmq_management_agent disable_metrics_collector true",
+                "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS": (
+                    "-rabbitmq_management_agent disable_metrics_collector true"
+                    " -rabbitmq_management disable_stats true enable_queue_totals true"
+                ),
             },
             "volumes": [f"{context.resource_name}_data:/var/lib/rabbitmq"],
             "healthcheck": _healthcheck(["CMD", "rabbitmq-diagnostics", "-q", "ping"],

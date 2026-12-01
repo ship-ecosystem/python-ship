@@ -25,3 +25,22 @@ existing stack.
   and update any paths in your Compose overrides before rebuilding. Use
   `ship init --force` to replace an edited Dockerfile in the new location.
   Fill any newly required production settings before building the release.
+
+## Refreshing a published Dockerfile
+
+`ship doctor` shows the installed Python Ship version and the version that
+published the project's files. `ship init` preserves an existing
+`docker/ship/Dockerfile`. Review or back up local customizations, then use
+`ship init --force` to republish the current templates. Reapply any edits
+you still need and run `ship up` to rebuild.
+
+The current development Dockerfile installs `libatomic1` when Playwright
+is selected. Refresh older templates if the Playwright Python driver
+cannot load `libatomic.so.1`.
+
+## Reviewing environment settings
+
+Use the `.env`, `.env.example`, and `.env.production` tables printed by
+`ship init` to review changes. Add production credentials where required
+and check published ports in `ship.json` before deploying. Run `ship check`
+to validate the configuration and both Compose models.

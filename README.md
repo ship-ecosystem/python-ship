@@ -7,31 +7,33 @@
 [![PyPI Downloads](https://img.shields.io/pypi/dm/python-ship)](https://pypistats.org/packages/python-ship)
 [![License](https://img.shields.io/pypi/l/python-ship)](https://github.com/ship-ecosystem/python-ship/blob/main/LICENSE.md)
 
-A framework-agnostic, cross-platform Docker development environment for
-Python web apps, with portable production releases. It is the Python member
-of the Ship ecosystem, alongside [PHP Ship](https://github.com/ship-ecosystem/php-ship):
-the same commands, the same `ship.json` vocabulary and the same release
-artifact, for any ASGI or WSGI app — a plain callable, Django, FastAPI or
-Flask built in, anything else through a community adapter.
+A cross-platform Docker development environment and portable production
+release builder for Python web apps. Ship supports Django, FastAPI, Flask,
+and plain ASGI or WSGI apps, with Uvicorn, Hypercorn, Gunicorn, and Granian.
+Community packages can add frameworks, servers, or services.
 
-Ship supports Uvicorn, Hypercorn, Gunicorn, and Granian. See
-[upgrading an existing project](docs/upgrading.md) for configuration and data migrations.
+Python Ship and [PHP Ship](https://github.com/ship-ecosystem/php-ship) share
+the same CLI workflow, `ship.json` vocabulary, and portable release format.
 
 ## Contents
 
 - [Why not just write a Compose file?](#why-not-just-write-a-compose-file)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
+  - [Upgrading the project layout](#upgrading-the-project-layout)
+  - [Choosing services](#choosing-services)
 - [Commands](#commands)
   - [Image build output](#image-build-output)
+  - [Running setup commands before startup](#running-setup-commands-before-startup)
 - [Services](#services)
-  - [Silo on older CPUs](#silo-on-older-cpus)
+  - [Broadcasting](#broadcasting)
+  - [Web servers and app entry points](#web-servers-asgi-and-wsgi)
+  - [Browser testing](#browser-testing-testing)
 - [Configuration (`ship.json`)](#configuration-shipjson)
   - [Adding a service later](#adding-a-service-later)
   - [Multiple instances of a service](#multiple-instances-of-a-service)
   - [Custom service names and an external network](#custom-service-names-and-an-external-network)
 - [Dependencies and `ship uv`](#dependencies-and-ship-uv)
-- [Web servers: ASGI and WSGI](#web-servers-asgi-and-wsgi)
 - [Background tasks (Celery)](#background-tasks-celery)
 - [Production releases](#production-releases)
   - [Python security floor](#python-security-floor)
@@ -93,46 +95,74 @@ otherwise rebuild by hand:
 ## Quick start
 
 ```sh
-uv tool install python-ship   # or: pipx install python-ship
+uv tool install python-ship
 cd your-project
-ship init                     # pick your services interactively
-ship up                       # build and start
-ship manage migrate           # Django only: registered when manage.py is detected
-ship uv add httpx             # add a dependency; `ship up` rebuilds the image
-ship shell                    # drop into the app container
-ship down
+ship init
+ship up
 ```
 
-`ship init` detects Django (`manage.py`), FastAPI and Flask (instances or factories), then suggests the compatible target and server. Pick the service types you need, or confirm an app-only setup. The wizard asks for the app's Compose service name and the names of any services you selected. A framework-free app works too — save this
-as `main.py` and run `ship init`:
+Open the URL printed by `ship up`, normally `http://127.0.0.1:8000`. Run
+`ship manage migrate` if a Django project needs migrations, and `ship down`
+when you finish.
 
-```python
-async def app(scope, receive, send):
-    if scope["type"] != "http":
-        return
-    await send({"type": "http.response.start", "status": 200, "headers": []})
-    await send({"type": "http.response.body", "body": b"Hello from Ship"})
-```
+`ship init` detects Django, FastAPI and Flask, including Flask app factories,
+then suggests an import target and compatible web server. To start from an
+empty directory, use a [plain ASGI or WSGI example](docs/standalone-runtimes.md).
+You can install the CLI with `pipx install python-ship`, or add it to a uv
+project with `uv add --dev python-ship` and run commands as `uv run ship ...`.
 
-`ship init` writes `ship.json`, the Docker templates under `docker/ship/`, and
-a project-root `ship` launcher. Commit those files. Run `./ship up` on Linux
-or macOS and `python ship up` on Windows. The installed `ship` command also
-works. In scripts and CI, pass everything as options and add
-`--no-interaction`:
+Commit `ship.json`, the published files under `docker/ship/`, the project-root
+`ship` launcher, and `.env.example`. Use the installed CLI or run the launcher
+as `./ship` on Linux and macOS or `python ship` on Windows.
+
+For scripts and CI, use `--no-interaction` (`-n`) with explicit choices.
 
 ```sh
-ship init -n --framework django --app project.asgi:application --database postgres --cache redis
+ship init -n --framework django --app project.asgi:application \
+  --server hypercorn --database postgres --cache redis
 ```
 
-New projects start with Python 3.14 and publish the app's HTTP port in development
-and production. The terminal wizard lets you change both choices and offers
-named service instances in a separate step. Review the summary before writing
-the files. Use Ctrl+U to return to the previous prompt.
+### Upgrading the project layout
 
-Production is a separate pair of commands, not a flag on `ship up` — see
-[Production releases](#production-releases) for `ship build`/`ship release`.
+Run `ship init` after updating Python Ship. It publishes the current layout in
+`docker/ship/` and archives an older managed `ship/` directory in
+`docker/ship-legacy/` to make room for the launcher. Review customizations and
+update paths in your Compose override. See the
+[upgrade guide](docs/upgrading.md) for Dockerfile and data migrations.
+
+### Choosing services
+
+The wizard asks for the project name, framework and app target, then offers
+servers compatible with the app's interface. Select the kinds of service you
+need, then choose one provider per selected kind. Each provider list ends with
+**None**. The wizard offers [named instances](#multiple-instances-of-a-service)
+for eligible services in a separate step.
+
+Ship also asks about Python, Compose service names, production processes,
+external networks, and the host ports to publish in each environment. New
+projects start with Python 3.14 and the app's HTTP port published in both
+development and production. Review the summary before writing changes. In the
+terminal wizard, press **Ctrl+U** to return to the previous prompt.
+
+After confirmation, the wizard shows a table for each environment file with
+its values, the service or group that uses each key, and what changed.
+Credentials appear masked.
+
+| File | What Ship fills in |
+|---|---|
+| `.env` | Development defaults, managed connection settings such as `DB_HOST`, and selected host ports. If the file is missing, Ship starts with `.env.example` when available. |
+| `.env.example` | Known connection defaults and blank placeholders for credentials and custom values. |
+| `.env.production` | Production connection settings and placeholders for required credentials. Ship omits settings used only by development tools. |
+
+Ship preserves configurable credentials and suggests the Python client
+packages your selected services need. Add them to your application
+dependencies and rebuild with `ship up`. Use [Production releases](#production-releases)
+when you are ready to build a deployment.
 
 ## Commands
+
+Run `ship --help` for the grouped command list or `ship help <command>` for
+options and examples.
 
 | Command | What it does |
 |---|---|
@@ -147,8 +177,8 @@ Production is a separate pair of commands, not a flag on `ship up` — see
 | `ship shell [service]` | Opens a shell (`sh`) in a service; defaults to the app. |
 | `ship logs [service] [-f]` | Shows logs for one service, or all of them. `-f`/`--follow` streams. |
 | `ship db [instance]` | Opens the database's client (`psql`/`mysql`/`mariadb`/`mongosh`/`sqlcmd`) with credentials from its own container. Name one of `additionalServices`' databases to open that instance instead. |
-| `ship check` | Validates `ship.json`, generated files, both Compose models, and production credentials in `.env.production` without Docker. `ship config:test` is an alias. |
-| `ship doctor` | Shows the installed and published versions and the state and health of every container, with a recovery hint for anything that crashed. |
+| `ship check` | Validates `ship.json`, published files, both Compose models, and required production settings without Docker. Groups errors and warnings. `ship config:test` is an alias. |
+| `ship doctor` | Shows project and runtime versions, published templates, and a color-coded table of development service states, health, images, and ports. Lists problems with recovery commands. |
 | `ship uv <args...>` | Runs uv dependency commands (`add`, `remove`, `lock`, `tree`, ...) in a temporary container with the project's Python. See [Dependencies](#dependencies-and-ship-uv). |
 | `ship npm/pnpm/yarn <args...>` | Runs the selected, exactly pinned tool in the Node frontend service. The manifest and lockfile remain authoritative. |
 | `ship package-manager TOOL[@VERSION] [--yes]` | Switches the frontend tool, records the pin and reinstalls. Uses a disposable Node container before the stack starts. Restores recorded files and dependencies after installation failure. |
@@ -163,11 +193,6 @@ flags such as `ship manage migrate --database=other`), and returns the inner
 command's exit code. `--project-directory PATH` before any command runs it
 against another project. Without a terminal (CI, piped input), `exec`-style
 commands pass `-T` to Compose, so `ship db < dump.sql` works.
-
-For setup before the stack starts, use `ship run python -V` or `ship run npm ci`.
-Standalone frontend install commands such as `ship npm ci` also use a
-disposable Node container when the service is stopped. Commands that need a
-running database should run after `ship up`.
 
 ### Image build output
 
@@ -188,100 +213,113 @@ ship -v up
 ship -v build
 ```
 
+### Running setup commands before startup
+
+After `ship init`, use `ship run` for commands that need your development
+Python or Node environment. The temporary container mounts the project, so
+files it writes there persist. Ship passes through command output and exit
+status, and removes the container when the command exits. It starts without
+dependent services or published ports. Run migrations and other commands
+that need the database after `ship up`.
+
+```sh
+ship run python --version
+ship run --env DJANGO_SETTINGS_MODULE=project.settings -- python manage.py check
+ship run npm ci  # with the Node service selected and a package-lock.json
+ship up
+```
+
+Frontend setup commands such as `ship npm ci` can also use a disposable Node
+container when the frontend service is stopped.
+
 ## Services
 
-`ship init` groups services (database, cache, storage, search, mail, testing,
-frontend) and lets you pick one per group. "Wired" means the container runs,
-is healthchecked where it can be, and the right variables are injected into
-the app; it does not install the Python client library your app uses to
-read them — that stays your app's decision.
+`ship init` selects one provider per group. Use
+[`additionalServices`](#multiple-instances-of-a-service) for extra named
+instances of supported providers. Ship creates containers, adds health checks
+where available, and supplies connection settings. Your app declares its
+client dependencies and connects using those settings.
+
+### Databases (`database`)
 
 | Service | Wired automatically | Still needed in the app |
 |---|---|---|
-| PostgreSQL (`postgres`, or `pgsql`) | `DB_HOST`/`DB_PORT`/`DB_DATABASE`/`DB_USERNAME`/`DB_PASSWORD`, `ship db` | A driver such as `psycopg[binary]`, and settings that read `DB_*` |
-| MySQL (`mysql`) | The same `DB_*` variables, a separate `DB_ROOT_PASSWORD` the app never receives, `ship db` | A driver such as `mysqlclient` or `PyMySQL` |
-| MariaDB (`mariadb`) | `DB_HOST`/`DB_PORT`/`DB_DATABASE`/`DB_USERNAME`/`DB_PASSWORD`, separate admin credential and `ship db` | A Python MySQL/MariaDB driver and framework settings |
-| MongoDB (`mongodb`) | Separate application/admin users, structured connection settings and encoded `MONGODB_URI` at application start, `ship db` | A MongoDB client; select/configure the framework backend explicitly |
-| SQL Server (`sqlserver`) | Application database/login, separate admin credential, `DB_*`, `ship db` | A Python driver and any native libraries it needs; an appropriate production license |
-| Valkey (`valkey`) | `REDIS_HOST`/`REDIS_PORT`, persistent Redis-compatible protocol | A Redis-compatible client; construct the connection from the injected settings |
-| Memcached (`memcached`) | `MEMCACHED_HOST`/`MEMCACHED_PORT`; ephemeral cache | A Memcached client; do not use it for persistent queues |
-| Elasticsearch (`elasticsearch`) | Authenticated single-node service, `ELASTICSEARCH_*` | An Elasticsearch client and suitable host resources |
-| Typesense (`typesense`) | Persistent service, `TYPESENSE_HOST`/`PORT`/`PROTOCOL`/`API_KEY` | A Typesense client and application collection schemas |
-| Centrifugo (`centrifugo`) | HTTP publishing API, token secret and WebSocket endpoint; optional Redis/Valkey engine | Application publishing/token logic and browser client; production origins and real credentials |
-| Mercure (`mercure`) | Server-Sent Events hub, `MERCURE_URL` for internal publishing, `MERCURE_PUBLIC_URL` for subscribers and JWT settings | Application JWT and event publishing logic. Set `MERCURE_JWT_SECRET`, `MERCURE_JWT_ISSUER`, `MERCURE_PUBLIC_URL` and `MERCURE_ALLOWED_ORIGINS` in production |
-| Cypress (`cypress`) | On-demand development browser container and internal base URL | Cypress tests/configuration; run `ship test` |
-| Redis (`redis`) | `REDIS_URL`; RDB snapshots plus an append-only log | `redis` |
-| RabbitMQ (`rabbitmq`, broker group) | `AMQP_URL`; management UI on `127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}` in development | A client such as `kombu` or `pika`, or just Celery |
-| Celery (`celery`, tasks group) | A worker container from the app's image; `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_APP` | `celery` in your dependencies — see [Background tasks](#background-tasks-celery) |
-| Mailpit (`mailpit`) | `MAIL_HOST`/`MAIL_PORT` (SMTP), web UI on `127.0.0.1:${MAILPIT_WEB_PORT:-8025}`. Development only | Nothing for `smtplib`; point your framework's mail settings at the variables |
-| Meilisearch (`meilisearch`) | `MEILISEARCH_URL`/`MEILISEARCH_KEY` | `meilisearch` (or plain HTTP) |
-| Garage / SeaweedFS / RustFS / Silo | `AWS_ENDPOINT`/`AWS_USE_PATH_STYLE_ENDPOINT`/`AWS_DEFAULT_REGION`/`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_BUCKET` | `boto3` with path-style addressing. Garage creates its bucket; with the others, create `AWS_BUCKET` once. Silo has two image variants — see [Silo on older CPUs](#silo-on-older-cpus) |
-| Selenium (`selenium`) | A Chrome grid, `SELENIUM_REMOTE_URL`, `APP_URL`. Development only | `selenium` in your test dependencies |
-| Playwright (`playwright`) | A browser server, `PLAYWRIGHT_WS_URL`, `APP_URL`. Development only | `playwright==1.65.1` — the client must match the server version |
-| Node.js (`node`) | A Node container for `ship npm`, Vite's port published. Development only | See [Frontend dev server](#frontend-dev-server-vite-hmr) |
+| PostgreSQL (`postgres`, alias `pgsql`) | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` and `ship db` | A driver such as `psycopg[binary]` |
+| MySQL (`mysql`) | The `DB_*` settings, a separate root credential, and `ship db` | A driver such as `mysqlclient` or `PyMySQL` |
+| MariaDB (`mariadb`) | The `DB_*` settings, a separate root credential, and `ship db` | A MySQL/MariaDB driver |
+| MongoDB (`mongodb`) | Separate app and admin users, `MONGODB_DATABASE`, and an encoded `MONGODB_URI` at app startup | A client such as `pymongo` and your framework's MongoDB backend, if needed |
+| SQL Server (`sqlserver`) | An application database and login, `DB_*` settings, and `ship db`. The image uses linux/amd64 and defaults to Developer edition. | A driver such as `pymssql` or `pyodbc` with its native driver. Set `MSSQL_PID` in `.env.production` to select the edition for deployment. |
 
-Connecting a Django app to the injected variables:
+For example, Django can configure PostgreSQL and Redis from the container's
+environment in `settings.py`.
 
 ```python
 import os
 
-DATABASES = {"default": {
-    "ENGINE": "django.db.backends.postgresql",
-    "HOST": os.environ["DB_HOST"], "PORT": os.environ["DB_PORT"],
-    "NAME": os.environ["DB_DATABASE"], "USER": os.environ["DB_USERNAME"],
-    "PASSWORD": os.environ["DB_PASSWORD"],
-}}
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.redis.RedisCache",
-                      "LOCATION": os.environ["REDIS_URL"]}}
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "HOST": os.environ["DB_HOST"],
+        "PORT": os.environ["DB_PORT"],
+        "NAME": os.environ["DB_DATABASE"],
+        "USER": os.environ["DB_USERNAME"],
+        "PASSWORD": os.environ["DB_PASSWORD"],
+    }
+}
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": os.environ["REDIS_URL"],
+    }
+}
 ```
 
-A FastAPI or framework-free app passes the same values to its own clients:
-`psycopg.connect(host=os.environ["DB_HOST"], ...)`,
-`redis.from_url(os.environ["REDIS_URL"])`, or
-`boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT"], ...,
-config=Config(s3={"addressing_style": "path"}))`. The
-[Django](https://github.com/ship-ecosystem/python-ship/tree/main/tests/fixtures/django_app) and
-[FastAPI](https://github.com/ship-ecosystem/python-ship/tree/main/tests/fixtures/fastapi_app)
-fixtures the test suite runs are complete working examples.
+FastAPI, Flask, and plain apps can pass the same settings directly to their
+clients. See the working [Django](tests/fixtures/django_app) and
+[FastAPI](tests/fixtures/fastapi_app) examples used in the Docker tests.
 
-Browser tests reach the app at `APP_URL` (`http://ship-app.test:8000`):
-browsers force a single-label host such as `app` to HTTPS, so the app gets a
-dotted alias whenever a testing service is selected.
+### Cache (`cache`)
+
+| Service | Wired automatically | Still needed in the app |
+|---|---|---|
+| Redis (`redis`) | `REDIS_URL`, `REDIS_HOST`, `REDIS_PORT`, and persistent storage | The `redis` client |
+| Valkey (`valkey`) | The same Redis-compatible settings and persistent storage | A Redis-compatible client |
+| Memcached (`memcached`) | `MEMCACHED_HOST` and `MEMCACHED_PORT` | A client such as `pymemcache`. Use it for ephemeral cache data. |
+
+### Search (`search`)
+
+| Service | Wired automatically | Still needed in the app |
+|---|---|---|
+| Meilisearch (`meilisearch`) | `MEILISEARCH_URL`, `MEILISEARCH_HOST` and `MEILISEARCH_KEY` | A Meilisearch client or an HTTP client |
+| Elasticsearch (`elasticsearch`) | An authenticated single-node service with `ELASTICSEARCH_HOST`, `ELASTICSEARCH_USERNAME` and `ELASTICSEARCH_PASSWORD` | An Elasticsearch client and enough host resources for the search node |
+| Typesense (`typesense`) | Persistent storage and `TYPESENSE_HOST`, `TYPESENSE_PORT`, `TYPESENSE_PROTOCOL` and `TYPESENSE_API_KEY` | A Typesense or HTTP client and the application's collection schemas |
+
+### Object storage (`storage`)
+
+| Service | Wired automatically | Still needed in the app |
+|---|---|---|
+| Garage (`garage`) | An S3 endpoint with a default key and bucket | An S3 client |
+| SeaweedFS (`seaweedfs`), RustFS (`rustfs`), Silo (`silo`) | Authenticated S3 endpoints, with a development console for Silo when published | An S3 client. Create the bucket named by `AWS_BUCKET` before storing objects. |
+
+All four provide `AWS_ENDPOINT`, `AWS_USE_PATH_STYLE_ENDPOINT`,
+`AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`AWS_BUCKET`. With boto3, set the endpoint explicitly and use path-style
+addressing.
 
 ```python
 import os
-from playwright.sync_api import sync_playwright
 
-with sync_playwright() as playwright:
-    browser = playwright.chromium.connect(os.environ["PLAYWRIGHT_WS_URL"])
-    page = browser.new_page()
-    page.goto(os.environ["APP_URL"])
+import boto3
+from botocore.config import Config
+
+s3 = boto3.client(
+    "s3",
+    endpoint_url=os.environ["AWS_ENDPOINT"],
+    config=Config(s3={"addressing_style": "path"}),
+)
 ```
 
-Built-in images use reviewed tags or digests; release registry references are pinned to their repository digest. Representative images:
-
-| Service | Image |
-|---|---|
-| PostgreSQL | `postgres:18.7-alpine` |
-| MySQL | `mysql:9.7.4` |
-| Redis | `redis:8.10.3-alpine3.23` |
-| RabbitMQ | `rabbitmq:4.4.1-management-alpine` |
-| Mailpit | `axllent/mailpit:v1.34.0` |
-| Meilisearch | `getmeili/meilisearch:v1.57.0` |
-| Garage | `dxflrs/garage:v2.5.0` (built from `docker/ship/garage/`) |
-| SeaweedFS | `ghcr.io/chrislusf/seaweedfs:4.47` |
-| RustFS | `rustfs/rustfs:1.0.6` |
-| Silo | `pgsty/silo:RELEASE.2026-11-12T00-00-00Z` |
-| Selenium | `selenium/standalone-chromium:4.53.0-20261120` |
-| Playwright | `mcr.microsoft.com/playwright:v1.65.1-noble` |
-| Node.js | Reviewed digest-pinned Node 22/24/26 image (`node` field) |
-
-Ship rebuilds PostgreSQL, MySQL, Typesense, Elasticsearch, SeaweedFS and the development-only Cypress image
-with distribution package updates. Portable releases include the rebuilt
-production service images. Run `ship init --force` after reviewing local template
-edits to pick up the updated Python runtime Dockerfile.
-
-### Silo on older CPUs
+#### Silo on older CPUs
 
 Silo publishes two images of every release, and they don't run on the same
 set of machines:
@@ -306,6 +344,112 @@ To check a Linux machine, run
 `/lib64/ld-linux-x86-64.so.2 --help | grep x86-64-v2`; `x86-64-v2 (supported,
 searched)` means the standard image runs there. Both images are the same Silo
 release on the same data volume, so you can switch later.
+
+### Mail (`mail`)
+
+| Service | Wired automatically | Still needed in the app |
+|---|---|---|
+| Mailpit (`mailpit`) | `MAIL_HOST` and `MAIL_PORT` for SMTP. Its development web UI defaults to `127.0.0.1:8025` when published. | Point your framework's mail settings or Python's `smtplib` at the SMTP address. |
+
+### Message broker (`broker`) and background workers (`tasks`)
+
+| Service | Wired automatically | Still needed in the app |
+|---|---|---|
+| RabbitMQ (`rabbitmq`) | `AMQP_URL` and `RABBITMQ_*` connection settings. Its development management UI defaults to `127.0.0.1:15672` when published. | An AMQP client such as `kombu` or `pika`, or Celery |
+| Celery (`celery`) | A worker using the app image, with `CELERY_APP`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` | Celery and your task definitions. See [Background tasks](#background-tasks-celery). |
+
+### Broadcasting
+
+| Service | Wired automatically | Still needed in the app |
+|---|---|---|
+| Centrifugo (`centrifugo`) | Internal `CENTRIFUGO_URL`, API key and token secret, and browser WebSocket address `VITE_CENTRIFUGO_URL`. Its development endpoint defaults to `127.0.0.1:8001` when published. | Publish from the backend and supply authorized connection tokens to browser clients. |
+| Mercure (`mercure`) | A Server-Sent Events hub with internal `MERCURE_URL`, browser-facing `MERCURE_PUBLIC_URL`, and signing settings. Its development endpoint defaults to `localhost:8002` when published. | Publish through the hub with a signed token and subscribe in the browser with an SSE client. |
+
+#### Connecting to Centrifugo
+
+Post JSON with a `channel` and `data` to `CENTRIFUGO_URL` plus
+`/api/publish`. Send `CENTRIFUGO_API_KEY` in the `X-API-Key` header and check
+the body for an `error` field. The backend signs client connection tokens
+using `CENTRIFUGO_TOKEN_SECRET`. Browser clients connect to
+`VITE_CENTRIFUGO_URL` and subscribe to channels your application authorizes.
+[Centrifugo server API](https://centrifugal.dev/docs/server/server_api)
+
+Set `CENTRIFUGO_API_KEY`, `CENTRIFUGO_TOKEN_SECRET` and a space-separated
+`CENTRIFUGO_ALLOWED_ORIGINS` in `.env.production`. Point the browser at your
+public `wss://` endpoint and route WebSockets to Centrifugo's container port
+`8000`.
+
+#### Centrifugo with Redis
+
+Centrifugo uses its in-memory engine by default. To share broadcasts across
+several Centrifugo servers, set `CENTRIFUGO_ENGINE=redis` in `.env` or
+`.env.production`. Ship derives the Redis address from the selected Redis
+or Valkey cache, including a custom Compose service name. Set
+`CENTRIFUGO_REDIS_ADDRESS` explicitly for an external server and to make
+multiple Centrifugo deployments use the same Redis instance.
+
+#### Connecting to Mercure
+
+Publish form-encoded `topic` and `data` fields to `MERCURE_URL` with a bearer
+token that grants publication on that topic. Use `MERCURE_JWT_ISSUER` as the
+token issuer and `MERCURE_PUBLIC_URL` as its audience. Browser clients
+subscribe at `MERCURE_PUBLIC_URL`. Development allows anonymous subscriptions
+to public updates. [Mercure token authorization](https://mercure.rocks/docs/concepts/authorization)
+
+In `.env.production`, set `MERCURE_PUBLIC_URL` to a public HTTPS URL ending
+in `/.well-known/mercure`, set `MERCURE_JWT_ISSUER` and
+`MERCURE_JWT_SECRET`, and list app origins in `MERCURE_ALLOWED_ORIGINS`.
+Production subscriptions require a token. Route the public URL to port
+`80` on the hub and configure the reverse proxy to stream responses.
+[Mercure reverse proxy guide](https://mercure.rocks/docs/deployment/reverse-proxy)
+
+### Web servers: ASGI and WSGI
+
+`ship init` offers servers that match the application interface. Ship
+installs the selected server and enables reload in development. The server
+binds to `0.0.0.0:8000` inside the container in both environments.
+
+| App | Interface | Available servers |
+|---|---|---|
+| FastAPI, Django's `project.asgi:application`, or a plain ASGI callable | ASGI | Uvicorn (recommended), Granian, Hypercorn |
+| Flask, Django's `project.wsgi:application`, or a plain WSGI callable | WSGI | Gunicorn (recommended), Granian |
+
+Choose a server with `ship init --server hypercorn` or Ship's `server`
+setting in `ship.json`. See the
+[runtime guide](docs/standalone-runtimes.md) for copyable entry points,
+server options, and production settings.
+
+### Browser testing (`testing`)
+
+| Service | Wired automatically | Still needed in the app |
+|---|---|---|
+| Selenium (`selenium`) | A Chromium grid with `SELENIUM_REMOTE_URL` and `APP_URL` | Install the Python `selenium` client and connect to the remote grid. |
+| Playwright (`playwright`) | A remote browser server with `PLAYWRIGHT_WS_URL`, `PW_TEST_CONNECT_WS_ENDPOINT` and `PLAYWRIGHT_BASE_URL` | Match the Python Playwright client version to the browser image. |
+| Cypress (`cypress`) | An on-demand container with the project mounted at `/e2e` and `CYPRESS_BASE_URL` set | Add a Cypress config and specs, then run `ship test`. |
+
+Browser tests use the internal address `http://ship-app.test:8000` with
+the selected testing service. Run `ship test` for Cypress. For Selenium
+and Playwright, the same command runs pytest in the app, so declare pytest
+and your browser client in the project's dev dependencies.
+
+### Frontend (`frontend`)
+
+Select Node (`node`) to run npm, pnpm or Yarn and Vite in a separate
+development container. See [Vite HMR](#frontend-dev-server-vite-hmr) for setup
+and the required port mapping. The Node image follows the `node` field in
+`ship.json`. Set `nodeAssets` to build frontend assets into the production
+image.
+
+#### JavaScript package managers
+
+Ship defaults to npm. A pnpm or Yarn project pins its tool in
+`package.json` using an exact `packageManager` value and commits the matching
+lockfile. Modern Yarn also needs `nodeLinker: node-modules` in `.yarnrc.yml`.
+
+Run `ship package-manager pnpm@VERSION` with the exact version you want
+to switch tools. The command asks before replacing lockfiles and reinstalling
+dependencies. The `ship npm`, `ship pnpm` and `ship yarn` proxies check the
+project's selection.
 
 ## Configuration (`ship.json`)
 
@@ -458,10 +602,10 @@ named instance:
 ]
 ```
 
-After you select a primary service, `ship init` asks **Add another service as
-a named instance?**. To start with named instances only, tick **Named service
-instances** in the service picker. When no services are selected, choose
-**Use only the app** to continue or **Choose services** to reopen the picker.
+`ship init` asks whether to add a named instance after the primary service
+menus. You can continue there with only named instances. When you leave both
+sets empty, choose **Use only the app** or **Choose services** to reopen the
+picker.
 
 `ship init` validates the instance name. When editing `ship.json`, `name` must be lowercase
 letters, digits and underscores, starting with a letter (`analytics`,
@@ -528,33 +672,6 @@ Python nor a host `.venv` is involved. Run `ship up` afterwards to rebuild
 the image. `ship uv sync`, `run`, `pip`, `python`, `tool` and `venv` are
 refused, since their effects would vanish with the container — use `ship up`
 to install and `ship exec app ...` to run.
-
-## Web servers: ASGI and WSGI
-
-Each framework adapter knows whether the app is ASGI (async) or WSGI (sync),
-and `ship init` only offers servers that can run it, recommended first:
-
-| App | Interface | Servers (recommended first) |
-|---|---|---|
-| FastAPI, Starlette-style apps | ASGI | Uvicorn, Granian, Hypercorn |
-| Django with `project.asgi:application` | ASGI | Uvicorn, Granian, Hypercorn |
-| Django with `project.wsgi:application` | WSGI | Gunicorn, Granian |
-| Flask | WSGI | Gunicorn, Granian |
-| A plain callable | detected from its signature: `async def app(scope, receive, send)` is ASGI, `def app(environ, start_response)` WSGI | as above |
-
-Pick one with `ship init --server granian` or `"server": "granian"` in
-`ship.json`; without one, Ship uses the recommended server. A server that
-can't run the app (Gunicorn for FastAPI, Uvicorn for Flask) is a
-configuration error naming the ones that can. Ship installs the selected
-server into the image, with reload in development. Granian serves both
-interfaces and runs with `--interface asgi` or `--interface wsgi` to match.
-A community package can add another server (see [Extending ship](#extending-ship)).
-
-In production, every server reads its tuning from `.env.production`:
-Uvicorn and Gunicorn take `WEB_CONCURRENCY` (worker processes) and
-`FORWARDED_ALLOW_IPS` (which proxies to trust for `X-Forwarded-*`; set it to
-your proxy's address); Granian takes `GRANIAN_WORKERS` and its other
-`GRANIAN_*` settings. Uvicorn runs with `--proxy-headers`.
 
 ## Background tasks (Celery)
 
@@ -875,6 +992,9 @@ Every published port has a variable, read from your shell or the project's
 | App | `APP_PORT` | `8000` |
 | Vite dev server | `VITE_PORT` | `5173` |
 | Mailpit web UI | `MAILPIT_WEB_PORT` | `8025` |
+| RabbitMQ management UI | `RABBITMQ_MANAGEMENT_PORT` | `15672` |
+| Centrifugo | `CENTRIFUGO_PORT` | `8001` |
+| Mercure | `MERCURE_PORT` | `8002` |
 | Silo console | `SILO_CONSOLE_PORT` | `9001` |
 
 ```sh

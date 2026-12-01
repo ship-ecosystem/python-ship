@@ -49,7 +49,7 @@ def main() -> None:
         config = ShipConfig.read(project)
         replace(config, name="ship-clean-release", publish_ports=True,
                 deploy_commands=[["python", "-c", MIGRATE]]).write(project)
-        if main_cli(project, "config:test") != 0 or main_cli(project, "release", "--tag", "ci1") != 0:
+        if main_cli(project, "check") != 0 or main_cli(project, "release", "--tag", "ci1") != 0:
             raise SystemExit("Could not build the release fixture")
         shutil.copytree(project / "dist" / "ship" / "ci1", destination)
     print(f"Clean-runner fixture ready at {destination}")

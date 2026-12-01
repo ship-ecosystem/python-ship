@@ -141,7 +141,7 @@ class StubCheckTests(ProjectTestCase):
         self.assertEqual(0, self.init("--app", "main:app", "--node-assets"))
         (self.root / "package.json").unlink()
         with captured() as output:
-            self.assertEqual(1, self.ship("config:test"))
+            self.assertEqual(1, self.ship("check"))
         self.assertIn("package.json", output.stderr)
 
     def test_node_assets_stage_is_rendered(self):

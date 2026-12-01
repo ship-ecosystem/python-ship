@@ -177,7 +177,7 @@ options and examples.
 | `ship shell [service]` | Opens a shell (`sh`) in a service; defaults to the app. |
 | `ship logs [service] [-f]` | Shows logs for one service, or all of them. `-f`/`--follow` streams. |
 | `ship db [instance]` | Opens the database's client (`psql`/`mysql`/`mariadb`/`mongosh`/`sqlcmd`) with credentials from its own container. Name one of `additionalServices`' databases to open that instance instead. |
-| `ship check` | Validates `ship.json`, published files, both Compose models, and required production settings without Docker. Groups errors and warnings. `ship config:test` is an alias. |
+| `ship check` | Validates `ship.json`, published files, both Compose models, and required production settings without Docker. Groups errors and warnings. |
 | `ship doctor` | Shows project and runtime versions, published templates, and a color-coded table of development service states, health, images, and ports. Lists problems with recovery commands. |
 | `ship uv <args...>` | Runs uv dependency commands (`add`, `remove`, `lock`, `tree`, ...) in a temporary container with the project's Python. See [Dependencies](#dependencies-and-ship-uv). |
 | `ship npm/pnpm/yarn <args...>` | Runs the selected, exactly pinned tool in the Node frontend service. The manifest and lockfile remain authoritative. |
@@ -588,7 +588,7 @@ manifest for the services you selected.
 Re-running `ship init` keeps your `docker/ship/Dockerfile`. Use `ship init --force`
 to replace it with the version matching the installed package. Ship records the
 version that published the Dockerfile in `docker/ship/.ship-version`, and `ship up`,
-`ship init` and `ship config:test` warn when it differs from what's installed.
+`ship init` and `ship check` warn when it differs from what's installed.
 
 ### Multiple instances of a service
 
@@ -755,7 +755,7 @@ Ship enforces the following minimum Python versions for application images.
 
 It is enforced at three points:
 
-- **`ship init`, `ship config:test` and every command that generates a
+- **`ship init`, `ship check` and every command that generates a
   Compose file** reject an end-of-life `python` branch, or a pinned patch
   release below the floor (`"3.13.4"`).
 - **The Dockerfile's `base` stage** runs `docker/ship/check-python-security-floor.py`
@@ -773,7 +773,7 @@ ships a security release.
 `ship init` appends required production setting names to `.env.production`
 with empty values, preserving existing values and comments. Fill them before
 building. It also merges development settings into `.env.example` and `.env`.
-`ship config:test`, `build` and `release` reject missing required credentials
+`ship check`, `build` and `release` reject missing required credentials
 and known development defaults. The release copies the file privately unless
 `--no-env` is requested. With no required settings, an absent file is allowed.
 
@@ -781,7 +781,7 @@ Selected services' secrets (`DB_PASSWORD`, `DB_ROOT_PASSWORD`,
 `MEILISEARCH_KEY`, `AWS_SECRET_ACCESS_KEY`, `GARAGE_RPC_SECRET`,
 `GARAGE_ADMIN_TOKEN`, each with its instance prefix where one applies) are
 *required* in production: Compose itself refuses to start without them, and
-`ship config:test`/`ship build`/`ship release` check before Docker is invoked
+`ship check`/`ship build`/`ship release` check before Docker is invoked
 — reporting a missing value, or one still set to a development default such
 as `ship`. Non-secret settings (`DB_DATABASE`, `DB_USERNAME`, `AWS_BUCKET`, ...) keep
 their defaults unless you set them.

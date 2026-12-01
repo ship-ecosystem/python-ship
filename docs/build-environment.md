@@ -27,7 +27,7 @@ these mounts; ordinary client credentials remain runtime settings.
 
 Run `ship init --force` after changing the set of build variables, secret names,
 Node branch or asset mode, after reviewing template edits. Changing only a public
-value does not require a template refresh. `config:test` and builds reject missing
+value does not require a template refresh. `check` and builds reject missing
 secret files and refuse frontend-public names in the secret list.
 
 Frontend package.json records an exact `packageManager` pin. Keep one authoritative

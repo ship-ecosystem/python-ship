@@ -23,10 +23,6 @@ def use_color(*, err: bool = False) -> bool:
     return stream.isatty() and os.environ.get("TERM") != "dumb" and "NO_COLOR" not in os.environ
 
 
-def command_name(name: str) -> str:
-    return typer.style(name, fg=typer.colors.CYAN, bold=True) if use_color() else name
-
-
 def heading(title: str) -> None:
     typer.secho(f"\n{title}", fg=typer.colors.CYAN, bold=True, color=use_color())
 
@@ -47,11 +43,13 @@ def success(message: str) -> None:
     typer.secho(f"[OK] {message}", fg=typer.colors.GREEN, bold=True, color=use_color())
 
 
-def diagnostics(title: str, messages: Sequence[str], *, color: str = typer.colors.RED) -> None:
+def diagnostics(title: str, messages: Sequence[str], *, color: str = typer.colors.BRIGHT_RED) -> None:
     if messages:
-        typer.secho(f"\n{title}", fg=color, bold=True, err=True, color=use_color(err=True))
+        colored = use_color(err=True)
+        typer.secho(f"\n{title}", fg=color, bold=True, err=True, color=colored)
+        bullet = typer.style("-", fg=color) if colored else "-"
         for message in messages:
-            typer.echo(f"  - {message}", err=True)
+            typer.echo(f"  {bullet} {message}", err=True, color=colored)
 
 
 def table(title: str, headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> None:

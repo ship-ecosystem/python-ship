@@ -202,7 +202,7 @@ class AdapterCommandRegistrationTests(ProjectTestCase):
         (self.root / "ship.json").write_text("{broken")
         with captured() as output:
             self.assertEqual(0, self.ship("--help"))
-        self.assertIn("config:test", output.stdout)
+        self.assertIn("check", output.stdout)
 
 
 if __name__ == "__main__":

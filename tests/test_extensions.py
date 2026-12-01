@@ -70,7 +70,7 @@ class InstalledExampleDockerTests(DockerProjectTestCase):
         config.write(self.root)
         self.assertEqual(0, self.init(), self.init_output.stderr)
         with captured() as output:
-            self.assertEqual(0, self.ship("config:test"), output.stderr)
+            self.assertEqual(0, self.ship("check"), output.stderr)
             self.assertEqual(0, self.ship("up"), output.stderr)
         wait_http(port, expected=expected)
         with captured() as output:

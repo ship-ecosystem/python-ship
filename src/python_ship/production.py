@@ -1,4 +1,4 @@
-"""Production environment checks shared by config:test, build and release."""
+"""Production environment checks shared by check, build and release."""
 
 from __future__ import annotations
 

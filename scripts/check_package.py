@@ -42,7 +42,7 @@ def check_artifact(artifact: Path, base: Path) -> None:
     if artifact.name.split("-")[1].removesuffix(".tar.gz") not in version:
         raise RuntimeError(f"{artifact.name} reports the wrong version: {version!r}")
     run(str(ship), "init", "--no-interaction", "--app", "main:app", cwd=project)
-    run(str(ship), "config:test", cwd=project)
+    run(str(ship), "check", cwd=project)
     for relative in ("ship", "docker/ship/Dockerfile", "docker/ship/check-python-security-floor.py", "ship.json", ".gitignore"):
         if not (project / relative).is_file():
             raise RuntimeError(f"{artifact.name} did not create {relative}")

@@ -88,7 +88,7 @@ class InterfaceDetectionTests(ProjectTestCase):
         self.assertEqual(0, self.init("--app", "main:app"))
         self.write_config(app="main:app", server="gunicorn")
         with captured() as output:
-            self.assertEqual(1, self.ship("config:test"))
+            self.assertEqual(1, self.ship("check"))
         self.assertIn("can't serve a ASGI app", output.stderr)
 
 

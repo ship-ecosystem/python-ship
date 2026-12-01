@@ -32,7 +32,7 @@ class ProductionDockerTests(DockerProjectTestCase):
         config = ShipConfig.read(self.root)
         ShipConfig(**{**config.__dict__, "publish_ports": True, **fields}).write(self.root)
         with captured() as output:
-            self.assertEqual(0, self.ship("config:test"), output.stderr)
+            self.assertEqual(0, self.ship("check"), output.stderr)
             code = self.ship("build")
         self.assertEqual(0, code, output.stderr + output.stdout[-3000:])
         started = self.compose("up", "-d", "--wait", production=True)

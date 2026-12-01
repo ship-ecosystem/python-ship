@@ -1,7 +1,7 @@
 """The `ship` command line, built on Typer.
 
 The command set mirrors PHP Ship: init, up, down, exec, shell, logs, db,
-config:test, build and release, plus proxies (npm, uv, and each framework
+check, build and release, plus proxies (npm, uv, and each framework
 adapter's console commands such as Django's `manage`).
 """
 
@@ -79,7 +79,7 @@ class ShipHelpGroup(TyperGroup):
                 continue
             group = getattr(command, "rich_help_panel", None) or "Other commands"
             summary = command.get_short_help_str(max(20, formatter.width - 24))
-            groups.setdefault(group, []).append((terminal.command_name(name), summary))
+            groups.setdefault(group, []).append((name, summary))
         for group, rows in groups.items():
             if rows:
                 with formatter.section(group):
@@ -272,7 +272,7 @@ def read_config(project: Path) -> ShipConfig:
     return ShipConfig.read(project)
 
 
-# Checks shared by config:test, doctor, up, build and release -------------------------------------
+# Checks shared by check, doctor, up, build and release -------------------------------------------
 
 def config_problems(project: Path, *, production: bool = True) -> list[str]:
     """Every independent problem with ship.json, Docker files and both Compose models, in one pass.
@@ -361,7 +361,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         help="Docker development environments and portable releases for Python web apps.",
         no_args_is_help=True,
         add_completion=True,
-        rich_markup_mode=None,
+        rich_markup_mode="rich" if terminal.use_color() else None,
         pretty_exceptions_enable=False,
     )
 
@@ -499,10 +499,9 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         """Open a database's interactive client, using credentials from its own container."""
         return execute(lambda: database_shell(instance))
 
-    @app.command("config:test", hidden=True)
-    @app.command("check", rich_help_panel="Troubleshooting", short_help="[config:test] Validate settings without Docker.")
-    def config_test_command() -> int:
-        """Validate settings and Compose models without Docker (alias: config:test)."""
+    @app.command("check", rich_help_panel="Troubleshooting", short_help="Validate settings without Docker.")
+    def check_command() -> int:
+        """Validate settings and both Compose models without Docker."""
         def action() -> int:
             terminal.heading("Ship configuration check")
             project = root()
@@ -515,7 +514,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
             warning = stub_version_warning(project)
             if warning:
                 warnings.append(warning)
-            terminal.diagnostics("Warnings", warnings, color=typer.colors.YELLOW)
+            terminal.diagnostics("Warnings", warnings, color=typer.colors.BRIGHT_YELLOW)
             terminal.success("ship.json, Docker files and both Compose models are valid.")
             return 0
         return execute(action)
@@ -641,14 +640,16 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
         """List all commands or show help for one command."""
         parent = ctx.find_root()
         if command is None:
-            typer.echo(parent.get_help())
+            if text := parent.get_help():
+                typer.echo(text)
             return 0
         selected = cast(TyperGroup, parent.command).get_command(parent, command)
         if selected is None:
             terminal.error(f"No such command {command!r}.")
             return 2
         with selected.make_context(command, [], parent=parent, resilient_parsing=True) as child:
-            typer.echo(selected.get_help(child))
+            if text := selected.get_help(child):
+                typer.echo(text)
         return 0
 
     for name, command_prefix in (adapter_commands or {}).items():
@@ -841,7 +842,7 @@ def discover_adapter_commands(project: Path) -> dict[str, list[str]]:
     """The selected adapter's console commands, registered like PHP Ship's artisan/console.
 
     A project whose ship.json can't be read yet simply gets no extra commands;
-    `ship config:test` reports why.
+    `ship check` reports why.
     """
     if not (project / "ship.json").is_file():
         return {}

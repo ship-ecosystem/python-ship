@@ -35,7 +35,7 @@ class FrameworkDevelopmentTests(DockerProjectTestCase):
         self.assertEqual(0, self.init(*init_arguments), self.init_output.stderr)
         with captured() as output:
             if has_production_settings:
-                self.assertEqual(0, self.ship("config:test"), output.stderr + output.stdout)
+                self.assertEqual(0, self.ship("check"), output.stderr + output.stdout)
             code = self.ship("up")
         self.assertEqual(0, code, output.stderr + output.stdout[-3000:])
         self.assertIn(f"http://127.0.0.1:{self.port}", output.stdout)

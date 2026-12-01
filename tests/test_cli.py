@@ -24,9 +24,10 @@ class GlobalOptionTests(ProjectTestCase):
     def test_help_lists_php_ship_commands(self):
         with captured() as output:
             self.assertEqual(0, main(["--help"]))
-        for command in ("init", "up", "down", "exec", "shell", "logs", "db", "config:test", "build", "release",
+        for command in ("init", "up", "down", "exec", "shell", "logs", "db", "check", "build", "release",
                         "npm", "uv", "doctor"):
             self.assertIn(command, output.stdout)
+        self.assertNotIn("config:test", output.stdout)
         with captured() as output:
             self.assertEqual(0, main([]))
         self.assertIn("Usage", output.stdout + output.stderr)
@@ -43,6 +44,9 @@ class GlobalOptionTests(ProjectTestCase):
     def test_unknown_command_and_bad_option_exit_2(self):
         with captured() as output:
             self.assertEqual(2, main(["not-a-command"]))
+        self.assertIn("No such command", output.stderr)
+        with captured() as output:
+            self.assertEqual(2, main(["config:test"]))
         self.assertIn("No such command", output.stderr)
         with captured():
             self.assertEqual(2, main(["down", "--nope"]))
@@ -254,7 +258,7 @@ class ConfigTestCommandTests(ProjectTestCase):
     def test_valid_project(self):
         self.assertEqual(0, self.init("--app", "main:app"))
         with captured() as output:
-            self.assertEqual(0, self.ship("config:test"))
+            self.assertEqual(0, self.ship("check"))
         self.assertIn("Ship configuration check", output.stdout)
         self.assertIn("both Compose models are valid", output.stdout)
 
@@ -269,14 +273,14 @@ class ConfigTestCommandTests(ProjectTestCase):
     def test_reports_schema_stub_adapter_service_and_credential_problems_together(self):
         (self.root / "ship.json").write_text(json.dumps({"framework": "", "app": "", "python": "bad", "services": [], "extra": True}))
         with captured() as output:
-            self.assertEqual(1, self.ship("config:test"))
+            self.assertEqual(1, self.ship("check"))
         for marker in ("unknown fields", '"framework"', '"app"', '"python"', '"services"', "docker/ship/Dockerfile is missing", "problems found"):
             self.assertIn(marker, output.stderr)
 
         self.assertEqual(0, self.init("--app", "main:app"))
         self.write_config(app="missing:app", services={"database": "nope", "storage": "silo"}, processes={"silo": "x"})
         with captured() as output:
-            self.assertEqual(1, self.ship("config:test"))
+            self.assertEqual(1, self.ship("check"))
         self.assertIn("does not exist", output.stderr)
         self.assertIn("Unknown service 'nope'", output.stderr)
         self.assertIn("Process 'silo' conflicts", output.stderr)
@@ -284,14 +288,14 @@ class ConfigTestCommandTests(ProjectTestCase):
         self.write_config(app="main:app", services={"database": "postgres", "storage": "silo"})
         (self.root / ".env.production").write_text("DB_PASSWORD=ship\n")
         with captured() as output:
-            self.assertEqual(1, self.ship("config:test"))
+            self.assertEqual(1, self.ship("check"))
         self.assertIn("missing from .env.production: AWS_SECRET_ACCESS_KEY", output.stderr)
         self.assertIn("development default: DB_PASSWORD", output.stderr)
 
     def test_never_invokes_docker(self):
         self.assertEqual(0, self.init("--app", "main:app"))
         with patch("python_ship.cli.subprocess.run") as run, captured():
-            self.ship("config:test")
+            self.ship("check")
         run.assert_not_called()
 
 

@@ -70,7 +70,7 @@ is how it's registered (see [Extending without forking](#extending-without-forki
 | `resource_name` | A name that stays stable across renames (`key`, or `key-instance`). Use it for named volumes. |
 | `instance_name` | `None` for the default selection; the `additionalServices` name otherwise. |
 | `env_prefix` | `""`, or `"ANALYTICS_"` for an instance named `analytics`. Prefix every variable with it. |
-| `credential(name, default)` | `${PREFIX_NAME:-default}` in development; `${PREFIX_NAME:?...}` in production, so Compose refuses to start without a real value and `ship config:test` reports it. Use it for every secret. |
+| `credential(name, default)` | `${PREFIX_NAME:-default}` in development; `${PREFIX_NAME:?...}` in production, so Compose refuses to start without a real value and `ship check` reports it. Use it for every secret. |
 | `setting(name, default)` | `${PREFIX_NAME:-default}` in every environment, for non-secret settings. |
 | `config`, `project_root` | The whole `ShipConfig` (for a setting such as `siloImage`) and the project directory. |
 

@@ -42,7 +42,7 @@ SILO_IMAGES = ("standard", "distroless")
 GROUPS_SUPPORTING_ADDITIONAL_INSTANCES = ("database", "cache", "storage", "search", "mail")
 # Ship's own commands; a process or a framework console command can't take these names.
 RESERVED_COMMANDS = frozenset({
-    "init", "up", "down", "ps", "run", "exec", "shell", "logs", "db", "check", "config:test", "build", "release", "help",
+    "init", "up", "down", "ps", "run", "exec", "shell", "logs", "db", "check", "build", "release", "help",
     "npm", "pnpm", "yarn", "package-manager", "test", "uv", "doctor",
 })
 

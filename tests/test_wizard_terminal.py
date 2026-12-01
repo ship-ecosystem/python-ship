@@ -37,8 +37,11 @@ class WizardTerminalTests(ProjectTestCase):
                         if not chunk:
                             break
                         output.extend(chunk)
-                    cyan_command = re.search(rb"\x1b\[36m\x1b\[1mcheck\x1b\[0m", output)
-                    self.assertEqual(not no_color, bool(cyan_command))
+                    self.assertIn(b"check", output)
+                    if no_color:
+                        self.assertNotIn(b"\x1b[", output)
+                    else:
+                        self.assertRegex(output, rb"\x1b\[1;36mcheck +\x1b\[0m")
                 finally:
                     os.close(master)
                     if slave != -1:

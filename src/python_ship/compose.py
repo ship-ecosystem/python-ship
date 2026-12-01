@@ -506,6 +506,13 @@ def write_compose(config: ShipConfig, project_root: Path, *, production: bool = 
                   model: dict[str, Any] | None = None) -> Path:
     model = build_compose(config, project_root, production=production) if model is None else model
     destination = compose_path(project_root, production=production)
+    content = render(model).encode("utf-8")
+    # Development reloaders watch the project mount, including this generated file.
+    try:
+        if destination.read_bytes() == content:
+            return destination
+    except FileNotFoundError:
+        pass
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(render(model), encoding="utf-8")
+    destination.write_bytes(content)
     return destination

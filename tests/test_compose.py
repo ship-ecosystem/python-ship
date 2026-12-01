@@ -334,6 +334,20 @@ class WrittenFileTests(ProjectTestCase):
         self.assertEqual("docker-compose.production.yml", write_compose(config, self.root, production=True).name)
         self.assertTrue(render({"services": {}}).endswith("}\n"))
 
+    def test_unchanged_compose_does_not_notify_file_watchers(self):
+        config = ShipConfig(app="main:app")
+        path = write_compose(config, self.root)
+        os.utime(path, (1, 1))
+        original_mtime = path.stat().st_mtime_ns
+
+        self.assertEqual(path, write_compose(config, self.root))
+        self.assertEqual(original_mtime, path.stat().st_mtime_ns)
+
+        updated = ShipConfig(app="main:app", services={"cache": "redis"})
+        self.assertEqual(path, write_compose(updated, self.root))
+        self.assertEqual(render(self.model(updated)), path.read_text(encoding="utf-8"))
+        self.assertNotEqual(original_mtime, path.stat().st_mtime_ns)
+
     @unittest.skipUnless(DOCKER, "Docker CLI is required for `docker compose config`")
     def test_docker_compose_accepts_every_model(self):
         configs = (

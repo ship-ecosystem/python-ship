@@ -38,9 +38,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          commit=$(git rev-parse HEAD)
           for workflow in quality.yml docker-integration.yml portable-release.yml; do
-            conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&event=push&status=completed" \
-              --jq '[.workflow_runs[] | .conclusion] | first // "missing"')
+            # Check the result of the exact main push. The head_sha search index can omit a completed run.
+            conclusion=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?per_page=100" \
+              | jq -sr --arg commit "$commit" '
+                [.[].workflow_runs[] | select(.head_sha == $commit and .head_branch == "main"
+                  and .event == "push" and .status == "completed") | .conclusion] | first // "missing"')
             echo "$workflow: $conclusion"
             test "$conclusion" = success
           done

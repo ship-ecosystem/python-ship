@@ -27,7 +27,7 @@ _DEVELOPMENT_TOOLS = frozenset({
 })
 _SECTIONS = {
     "Application": ("APP_", "DJANGO_", "FLASK_", "DEBUG", "FORWARDED_ALLOW_IPS"),
-    "Database": ("DB_", "MONGODB_"), "Cache": ("REDIS_", "MEMCACHED_", "VALKEY_"),
+    "Database": ("DB_", "MONGODB_", "CLICKHOUSE_"), "Cache": ("REDIS_", "MEMCACHED_", "VALKEY_"),
     "Object storage": ("AWS_", "GARAGE_", "RUSTFS_", "SEAWEEDFS_", "SILO_"),
     "Search": ("MEILISEARCH_", "ELASTICSEARCH_", "TYPESENSE_"), "Mail": ("MAIL_", "MAILPIT_"),
     "Messaging and events": ("AMQP_", "RABBITMQ_", "CELERY_", "CENTRIFUGO_", "MERCURE_"),

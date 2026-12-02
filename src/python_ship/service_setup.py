@@ -15,6 +15,7 @@ _CLIENTS = {
     "mariadb": (("PyMySQL", "mariadb", "mysqlclient", "aiomysql", "asyncmy"),),
     "mongodb": (("pymongo", "motor"),),
     "sqlserver": (("pyodbc", "pymssql"),),
+    "clickhouse": (("clickhouse-connect", "clickhouse-driver"),),
     "redis": (("redis", "valkey"),), "valkey": (("redis", "valkey"),),
     "memcached": (("pymemcache", "pylibmc", "python-memcached"),),
     "meilisearch": (("meilisearch", "meilisearch-python-sdk", "httpx", "requests"),),

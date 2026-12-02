@@ -249,6 +249,22 @@ client dependencies and connects using those settings.
 | MariaDB (`mariadb`) | The `DB_*` settings, a separate root credential, and `ship db` | A MySQL/MariaDB driver |
 | MongoDB (`mongodb`) | Separate app and admin users, `MONGODB_DATABASE`, and an encoded `MONGODB_URI` at app startup | A client such as `pymongo` and your framework's MongoDB backend, if needed |
 | SQL Server (`sqlserver`) | An application database and login, `DB_*` settings, and `ship db`. The image uses linux/amd64 and defaults to Developer edition. | A driver such as `pymssql` or `pyodbc` with its native driver. Set `MSSQL_PID` in `.env.production` to select the edition for deployment. |
+| ClickHouse (`clickhouse`) | `CLICKHOUSE_*` settings, an authenticated `ship db` console, and a persistent volume | A driver such as `clickhouse-connect` over HTTP or `clickhouse-driver` for the native protocol. Set `CLICKHOUSE_PASSWORD` in `.env.production` |
+
+ClickHouse uses HTTP on `CLICKHOUSE_HTTP_URL` (8123) and the native protocol
+on `CLICKHOUSE_HOST` and `CLICKHOUSE_PORT` (9000). Pass `CLICKHOUSE_DB`,
+`CLICKHOUSE_USER`, and `CLICKHOUSE_PASSWORD` to the client. Add a named
+instance to keep another primary database. [ClickHouse Python integration](https://clickhouse.com/integrations/python)
+
+```sh
+ship init --no-interaction --database postgres --additional-service database=clickhouse:warehouse
+ship up
+ship db warehouse
+```
+
+The named instance uses `WAREHOUSE_CLICKHOUSE_*` variables, including the
+required `WAREHOUSE_CLICKHOUSE_PASSWORD` in `.env.production`. Select the
+HTTP or native port in port publishing when a host client needs access.
 
 For example, Django can configure PostgreSQL and Redis from the container's
 environment in `settings.py`.

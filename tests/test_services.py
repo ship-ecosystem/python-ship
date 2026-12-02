@@ -13,7 +13,7 @@ from python_ship.services import BUILTIN_SERVICES
 from tests.helpers import ProjectTestCase
 
 GROUPS = {
-    "mariadb": "database", "mongodb": "database", "sqlserver": "database",
+    "mariadb": "database", "mongodb": "database", "sqlserver": "database", "clickhouse": "database",
     "valkey": "cache", "memcached": "cache", "elasticsearch": "search", "typesense": "search",
     "centrifugo": "broadcasting", "cypress": "testing", "postgres": "database", "mysql": "database", "redis": "cache", "rabbitmq": "broker", "celery": "tasks",
     "mailpit": "mail", "meilisearch": "search", "mercure": "broadcasting",
@@ -51,7 +51,24 @@ class CatalogTests(ProjectTestCase):
             with self.subTest(key=key):
                 self.assertIsInstance(service, ServiceDefinition)
                 self.assertTrue(service.label)
-        self.assertEqual({"postgres", "mysql", "mariadb", "mongodb", "sqlserver"}, {key for key, item in BUILTIN_SERVICES.items() if isinstance(item, ProvidesDatabaseShell)})
+        self.assertEqual({"postgres", "mysql", "mariadb", "mongodb", "sqlserver", "clickhouse"},
+                         {key for key, item in BUILTIN_SERVICES.items() if isinstance(item, ProvidesDatabaseShell)})
+
+    def test_named_clickhouse_uses_its_renamed_endpoint_and_separate_production_credentials(self):
+        config = ShipConfig(app="main:app", services={"database": "postgres"},
+                            additional_services=[AdditionalService("database", "clickhouse", "warehouse")],
+                            service_names={"clickhouse-warehouse": "reporting-db"})
+        model = self.model(config, production=True)
+        clickhouse = model["services"]["reporting-db"]
+        app_environment = model["services"]["app"]["environment"]
+        self.assertEqual("postgres", app_environment["DB_HOST"])
+        self.assertEqual("http://reporting-db:8123", app_environment["WAREHOUSE_CLICKHOUSE_HTTP_URL"])
+        self.assertEqual("9000", app_environment["WAREHOUSE_CLICKHOUSE_PORT"])
+        self.assertEqual(["clickhouse-warehouse_data:/var/lib/clickhouse"], clickhouse["volumes"])
+        self.assertEqual([8123, 9000], clickhouse["expose"])
+        self.assertFalse(clickhouse.get("ports"))
+        self.assertEqual(clickhouse["environment"]["CLICKHOUSE_PASSWORD"], app_environment["WAREHOUSE_CLICKHOUSE_PASSWORD"])
+        self.assertIn("WAREHOUSE_CLICKHOUSE_PASSWORD", required_variables(model))
 
     def test_shared_service_environment_contract(self):
         contract = json.loads((Path(__file__).resolve().parents[1] / "schema/service-environment.json").read_text())

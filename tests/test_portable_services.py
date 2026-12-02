@@ -7,7 +7,7 @@ from tests.helpers import ProjectTestCase
 
 class PortableCatalogTests(ProjectTestCase):
     def test_complete_catalog_without_flower(self):
-        self.assertEqual(24, len(BUILTIN_SERVICES))
+        self.assertEqual(25, len(BUILTIN_SERVICES))
         self.assertNotIn("flower", BUILTIN_SERVICES)
         for key in ("mariadb", "mongodb", "sqlserver", "valkey", "memcached", "elasticsearch", "typesense", "centrifugo", "cypress"):
             service = BUILTIN_SERVICES[key]

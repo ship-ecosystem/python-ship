@@ -82,6 +82,16 @@ class ServiceCatalogDockerTests(DockerProjectTestCase):
             self.assertLess(time.monotonic(), deadline, "Mailpit did not capture the message")
             time.sleep(0.5)
 
+    def test_clickhouse_accepts_a_query_from_the_app(self):
+        self.up("--database", "clickhouse")
+        query = (
+            "import os,urllib.request; e=os.environ; "
+            "headers={'X-ClickHouse-User': e['CLICKHOUSE_USER'], 'X-ClickHouse-Key': e['CLICKHOUSE_PASSWORD']}; "
+            "request=urllib.request.Request(e['CLICKHOUSE_HTTP_URL']+'/?query=SELECT%2042', headers=headers); "
+            "assert urllib.request.urlopen(request, timeout=5).read().strip()==b'42'"
+        )
+        self.run_in("app", "python", "-c", query)
+
     def test_meilisearch_is_healthy_and_requires_its_key(self):
         self.up("--search", "meilisearch")
         check = ("import os,json,urllib.request,urllib.error; base=os.environ['MEILISEARCH_URL']; "

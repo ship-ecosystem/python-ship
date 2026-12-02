@@ -112,6 +112,43 @@ class MySqlService:
         return ["sh", "-c", 'exec mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"']
 
 
+class ClickHouseService:
+    key = "clickhouse"
+    group = "database"
+    label = "ClickHouse"
+    CLIENT = ('exec clickhouse-client --host 127.0.0.1 --database "$CLICKHOUSE_DB" '
+              '--user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD"')
+
+    def compose_fragment(self, context: ServiceContext) -> dict[str, dict[str, Any]]:
+        connection = self.app_environment(context)
+        prefix = context.env_prefix
+        return {context.service_name: {
+            "image": "clickhouse/clickhouse-server:26.8",
+            "expose": [8123, 9000],
+            "environment": {key: connection[prefix + key] for key in ("CLICKHOUSE_DB", "CLICKHOUSE_USER", "CLICKHOUSE_PASSWORD")},
+            "volumes": [f"{context.resource_name}_data:/var/lib/clickhouse"],
+            "ulimits": {"nofile": {"soft": 262144, "hard": 262144}},
+            "healthcheck": _healthcheck(
+                ["CMD-SHELL", self.CLIENT.replace("$", "$$") + " --query 'SELECT 1'"],
+                timeout="5s", retries=20, start_period="20s",
+            ),
+        }}
+
+    def app_environment(self, context: ServiceContext) -> dict[str, str]:
+        prefix = context.env_prefix
+        return {
+            f"{prefix}CLICKHOUSE_DB": context.setting("CLICKHOUSE_DB", "analytics"),
+            f"{prefix}CLICKHOUSE_HOST": context.service_name,
+            f"{prefix}CLICKHOUSE_PORT": "9000",
+            f"{prefix}CLICKHOUSE_HTTP_URL": f"http://{context.service_name}:8123",
+            f"{prefix}CLICKHOUSE_USER": context.setting("CLICKHOUSE_USER", "ship"),
+            f"{prefix}CLICKHOUSE_PASSWORD": context.credential("CLICKHOUSE_PASSWORD", "ship"),
+        }
+
+    def database_shell(self, context: ServiceContext) -> list[str]:
+        return ["sh", "-c", self.CLIENT]
+
+
 class RedisService:
     key = "redis"
     group = "cache"
@@ -431,7 +468,7 @@ class NodeService:
 
 
 _BUILTINS: list[ServiceDefinition] = [
-    PostgresService(), MySqlService(), RedisService(), RabbitMQService(), CeleryService(), MailpitService(),
+    PostgresService(), MySqlService(), ClickHouseService(), RedisService(), RabbitMQService(), CeleryService(), MailpitService(),
     MeilisearchService(), MercureService(), SeleniumService(), PlaywrightService(), NodeService(), *BUILTIN_STORAGE, *BUILTIN_PORTABLE,
 ]
 BUILTIN_SERVICES: dict[str, ServiceDefinition] = {service.key: service for service in _BUILTINS}

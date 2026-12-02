@@ -37,6 +37,17 @@ wait_http
 count=$(docker compose exec -T postgres psql -U app -d app -Atc "SELECT count(*) FROM ship_release_probe WHERE value = 'deployed'")
 test "$count" = 1
 
+docker compose exec -T app python - <<'PY'
+import os
+import urllib.request
+
+request = urllib.request.Request(os.environ['WAREHOUSE_CLICKHOUSE_HTTP_URL'] + '/?query=SELECT%2042', headers={
+    'X-ClickHouse-User': os.environ['WAREHOUSE_CLICKHOUSE_USER'],
+    'X-ClickHouse-Key': os.environ['WAREHOUSE_CLICKHOUSE_PASSWORD'],
+})
+assert urllib.request.urlopen(request, timeout=5).read().strip() == b'42'
+PY
+
 docker compose restart app
 wait_http
 

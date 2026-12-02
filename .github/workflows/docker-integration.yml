@@ -61,7 +61,7 @@ jobs:
           SHIP_DOCKER_TEST: '1'
         run: >-
           python scripts/run_ci_test.py tests.test_docker_services -v
-          -k postgres -k mysql -k mailpit -k meilisearch -k node -k dependency -k celery
+          -k postgres -k mysql -k clickhouse -k mailpit -k meilisearch -k node -k dependency -k celery
 
   services-browsers-storage:
     name: 'Services: browsers and S3 storage'

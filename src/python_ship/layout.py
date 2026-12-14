@@ -15,7 +15,9 @@ def docker_path(name: str) -> str:
 def publish_launcher(root: Path) -> bool:
     path = root / "ship"
     try:
-        if path.is_file() and not path.is_symlink():
+        if path.is_dir() or path.is_symlink():
+            return False
+        if path.is_file():
             with path.open("rb") as stream:
                 return LAUNCHER_MARKER in stream.read(256)
         launcher = files("python_ship").joinpath("templates", "launcher").read_bytes()

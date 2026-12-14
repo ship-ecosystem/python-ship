@@ -140,7 +140,8 @@ class RerunTests(ProjectTestCase):
         path.mkdir()
         (path / "Dockerfile").write_text("FROM custom\n")
 
-        self.assertEqual(0, self.init())
+        self.assertEqual(0, self.init(), self.init_output.stderr)
+        self.assertIn("Kept the existing project path", self.init_output.stdout)
 
         self.assertEqual("FROM custom\n", (path / "Dockerfile").read_text())
         self.assertTrue((self.root / "docker/ship/Dockerfile").is_file())

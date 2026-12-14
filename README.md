@@ -30,6 +30,7 @@ the same CLI workflow, `ship.json` vocabulary, and portable release format.
   - [Web servers and app entry points](#web-servers-asgi-and-wsgi)
   - [Browser testing](#browser-testing-testing)
 - [Configuration (`ship.json`)](#configuration-shipjson)
+  - [Persisting application state](#persisting-application-state)
   - [Adding a service later](#adding-a-service-later)
   - [Multiple instances of a service](#multiple-instances-of-a-service)
   - [Custom service names and an external network](#custom-service-names-and-an-external-network)
@@ -127,32 +128,6 @@ ship init -n --framework django --app project.asgi:application \
 Move any old `ship/` directory aside before running `ship init`. Reapply
 your customizations to the files under `docker/ship/` and update any Compose
 override paths. See the [upgrade guide](docs/upgrading.md) for details.
-
-### Persisting application state
-
-Use `appVolumes` in `ship.json` for files the application writes and needs
-across releases, such as browser profiles or uploads.
-
-```json
-{
-  "app": "main:app",
-  "appVolumes": {
-    "browser_profiles": "/app/storage/browser-profiles"
-  }
-}
-```
-
-The app, its Ship-managed processes and its deploy commands share these named
-volumes. Docker scopes them to the Compose project. Use distinct project
-names when you need separate development and production state on the same
-Docker host. Mount data under distinct, non-overlapping subdirectories of
-`/app`. A mount hides any code or assets already at that path. Keep the
-Compose project name and volume name stable across deploys, and back up the
-volume separately from the release artifact.
-
-If your project has an older Dockerfile, review your edits and run
-`ship init --force` to publish the template that prepares writable mount
-directories for the app user.
 
 ### Choosing services
 
@@ -605,6 +580,32 @@ GROUP=PROVIDER:NAME`, `--process NAME=COMMAND_OR_JSON`, `--network`,
 Host-port collisions are handled with environment variables, not `ship.json`
 — see [Running more than one project at once](#running-more-than-one-project-at-once).
 
+### Persisting application state
+
+Use `appVolumes` in `ship.json` for files the application writes and needs
+across releases, such as browser profiles or uploads.
+
+```json
+{
+  "app": "main:app",
+  "appVolumes": {
+    "browser_profiles": "/app/storage/browser-profiles"
+  }
+}
+```
+
+The app, its Ship-managed processes and its deploy commands share these named
+volumes. Docker scopes them to the Compose project. Use distinct project
+names when you need separate development and production state on the same
+Docker host. Mount data under distinct, non-overlapping subdirectories of
+`/app`. A mount hides any code or assets already at that path. Keep the
+Compose project name and volume name stable across deploys, and back up the
+volume separately from the release artifact.
+
+If your project has an older Dockerfile, review your edits and run
+`ship init --force` to publish the template that prepares writable mount
+directories for the app user.
+
 ### Adding a service later
 
 Add the entry to `ship.json`'s `services` (e.g. `"cache": "redis"`) and run
@@ -764,7 +765,8 @@ ship release --tag 1.2.0    # build + assemble the portable release artifact
 Both build a materially different image from `ship up`'s development one:
 
 - **No bind mount.** The code is copied into the image at build time, through
-  the `builder` → `production` stages of `docker/ship/Dockerfile`.
+  the `builder` → `production` stages of `docker/ship/Dockerfile`. Use [appVolumes](#persisting-application-state)
+  for persistent application files.
 - **No build tools, not root.** The production stage carries the installed
   app and server only: no uv, no pip, and it runs as UID 10001.
 - **Framework boot steps run at container *boot*, not build time.** Django
@@ -825,7 +827,9 @@ Selected services' secrets (`DB_PASSWORD`, `DB_ROOT_PASSWORD`,
 as `ship`. Non-secret settings (`DB_DATABASE`, `DB_USERNAME`, `AWS_BUCKET`, ...) keep
 their defaults unless you set them.
 
-### What `ship release --tag` produces
+<a id="what-ship-release---tag-produces"></a>
+
+### Release artifact contents
 
 ```text
 dist/ship/1.2.0/

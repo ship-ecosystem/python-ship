@@ -7,6 +7,8 @@ from typing import Any
 from .config import ShipConfig
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+RESERVED_BUILD_NAMES = {"PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT",
+                        "SHIP_APP_VOLUME_PATHS", "SHIP_APP_VOLUME_OWNER"}
 PUBLIC_PREFIXES = ("VITE_", "NEXT_PUBLIC_", "NUXT_PUBLIC_", "PUBLIC_", "GATSBY_", "REACT_APP_")
 
 
@@ -16,11 +18,11 @@ def validate_build(value: Any) -> list[str]:
     problems = []
     public, secrets = value.get("publicEnv", {}), value.get("secrets", [])
     if not isinstance(public, dict) or any(not isinstance(key, str) or not NAME.fullmatch(key) or
-            key in {"PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"} or
+            key in RESERVED_BUILD_NAMES or
             not isinstance(item, str) or "\0" in item for key, item in public.items()):
         problems.append("build.publicEnv must map safe environment names to public strings.")
     if not isinstance(secrets, list) or any(not isinstance(key, str) or not NAME.fullmatch(key) or
-            key in {"PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"} or key.startswith(PUBLIC_PREFIXES) for key in secrets):
+            key in RESERVED_BUILD_NAMES or key.startswith(PUBLIC_PREFIXES) for key in secrets):
         problems.append("build.secrets must list private environment names; public frontend names cannot be secrets.")
     elif len(set(secrets)) != len(secrets) or (isinstance(public, dict) and set(public) & set(secrets)):
         problems.append("Build variables must have one unambiguous visibility.")

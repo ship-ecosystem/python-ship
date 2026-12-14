@@ -19,12 +19,14 @@ existing stack.
   [shared release contract](https://github.com/ship-ecosystem/spec/blob/main/docs/release-contract.md).
   In particular, image entries use `ref`, and images that the release pins by
   digest require registry access on the deployment host.
-- **Generated files.** Run `ship init` to publish templates under `docker/ship/`.
-  Ship archives a previous managed `ship/` directory at `docker/ship-legacy/`
-  and creates a project-root launcher. Review the archived customizations
-  and update any paths in your Compose overrides before rebuilding. Use
-  `ship init --force` to replace an edited Dockerfile in the new location.
-  Fill any newly required production settings before building the release.
+- **Generated files.** Move any old `ship/` directory aside, run `ship init`,
+  and reapply your customizations under `docker/ship/`. Update Compose override
+  paths before rebuilding. Use `ship init --force` to replace an edited
+  Dockerfile after reviewing your changes.
+- **Configuration.** Replace `publishPorts` with explicit development and
+  production lists in `portPublishing`. Use `postgres` for the PostgreSQL
+  provider in `services`, `additionalServices`, and `serviceNames`. Refresh
+  the Dockerfile before enabling `appVolumes` in an existing project.
 
 ## Refreshing a published Dockerfile
 

@@ -91,7 +91,8 @@ class AssembleTests(ProjectTestCase):
         self.assertEqual(0, self.init("--app", "main:app"))
 
     def test_artifact_layout_contents_and_permissions(self):
-        config = self.write_config(app="main:app", name="fixture", services={"cache": "redis"}, deploy_commands=["python migrate.py"])
+        config = self.write_config(app="main:app", name="fixture", services={"cache": "redis"},
+                                   app_volumes={"profiles": "/app/storage/profiles"}, deploy_commands=["python migrate.py"])
         (self.root / ".env.production").write_text("PRIVATE_TOKEN=top-secret-value\n")
         model, _ = plan_images(self.model(config, production=True), "v1")
         with patch("python_ship.release.subprocess.run", side_effect=fake_release_docker):
@@ -106,6 +107,10 @@ class AssembleTests(ProjectTestCase):
         self.assertEqual("v1", manifest["tag"])
         self.assertEqual("python-ship", manifest["builder"]["package"])
         self.assertEqual("ship-release", manifest["format"])
+        self.assertEqual({"redis_data": None, "profiles": None}, compose["volumes"])
+        self.assertEqual([{"type": "volume", "source": "profiles", "target": "/app/storage/profiles"}],
+                         compose["services"]["app"]["volumes"])
+        self.assertEqual(["profiles"], manifest["services"]["app"]["volumes"])
         self.assertEqual("a" * 40, manifest["source"]["gitCommit"])
         self.assertEqual({"images/app.tar"}, {image["file"] for image in manifest["images"]})
         self.assertTrue(all(len(image["sha256"]) == 64 for image in manifest["images"]))

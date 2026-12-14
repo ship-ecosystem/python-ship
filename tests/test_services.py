@@ -246,10 +246,10 @@ class CatalogTests(ProjectTestCase):
         with self.assertRaisesRegex(ConfigError, "needs a broker"):
             self.model(ShipConfig(app="main:app", services={"tasks": "celery"}))
 
-    def test_postgres_aliases(self):
+    def test_postgres_uses_the_shared_provider_key(self):
         (self.root / "ship.json").write_text(
-            '{"app": "main:app", "services": {"database": "pgsql"}, "serviceNames": {"pgsql": "db"},'
-            ' "additionalServices": [{"group": "database", "service": "pgsql", "name": "reports"}]}')
+            '{"app": "main:app", "services": {"database": "postgres"}, "serviceNames": {"postgres": "db"},'
+            ' "additionalServices": [{"group": "database", "service": "postgres", "name": "reports"}]}')
         config = ShipConfig.read(self.root)
         self.assertEqual({"database": "postgres"}, config.services)
         self.assertEqual("postgres", config.additional_services[0].service)

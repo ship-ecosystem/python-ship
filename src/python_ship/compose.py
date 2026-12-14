@@ -13,9 +13,9 @@ import sys
 from typing import Any
 
 from . import __version__
-from .config import ConfigError, ShipConfig, command_argv, http_problem, process_definition
+from .config import ConfigError, ShipConfig, app_volume_problems, command_argv, http_problem, process_definition
 from .contracts import APP_PROCESS, Interface, ServiceContext, ServiceDefinition, ShipEnvironment, WebServer
-from .layout import LEGACY_BACKUP, docker_directory, docker_path
+from .layout import DOCKER_DIRECTORY, docker_path
 from .mutagen import enabled as mutagen_enabled
 from .plugins import Registry, load_extensions, supports_named_instances
 from .ports import available_ports, port_segments
@@ -226,10 +226,11 @@ def adapter_problems(config: ShipConfig, root: Path, registry: Registry) -> list
 
 
 def build_compose(config: ShipConfig, project_root: Path, *, production: bool = False,
-                  registry: Registry | None = None, direct_bind: bool = False) -> dict[str, Any]:
+                  registry: Registry | None = None, direct_bind: bool = False,
+                  include_port_candidates: bool = False) -> dict[str, Any]:
     environment = ShipEnvironment.PRODUCTION if production else ShipEnvironment.DEVELOPMENT
     registry = registry or load_extensions(config)
-    problems = adapter_problems(config, project_root, registry)
+    problems = [*app_volume_problems(config.app_volumes), *adapter_problems(config, project_root, registry)]
     if problems:
         raise ConfigError(" ".join(problems))
     selections = resolve_selections(config, registry)
@@ -240,7 +241,7 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
     app: dict[str, Any] = {
         "build": {
             "context": ".",
-            "dockerfile": docker_path(project_root, "Dockerfile"),
+            "dockerfile": docker_path("Dockerfile"),
             "target": environment.value,
             "args": {
                 "PYTHON_VERSION": config.python,
@@ -263,7 +264,7 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
     if production:
         # Never build a release on a stale, locally cached base image.
         app["build"]["pull"] = True
-        if config.publish_ports or config.port_publishing is not None:
+        if include_port_candidates or config.port_publishing is not None:
             app["ports"] = ["${APP_PORT:-8000}:8000"]
     else:
         app["volumes"] = [PROJECT_MOUNT]
@@ -299,6 +300,14 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
         app["build"]["secrets"] = list(secret_definitions)
     app_processes: list[tuple[str, dict[str, Any]]] = []
     volumes: dict[str, None] = {}
+    if config.app_volumes:
+        app["volumes"] = app.get("volumes", []) + [
+            {"type": "volume", "source": name, "target": target}
+            for name, target in sorted(config.app_volumes.items())
+        ]
+        app["build"]["args"]["SHIP_APP_VOLUME_PATHS"] = "\n".join(sorted(config.app_volumes.values()))
+        if not production:
+            app["build"]["args"]["SHIP_APP_VOLUME_OWNER"] = app.get("user", "0:0")
 
     for selection in selections:
         context = selection.context(config, project_root, environment)
@@ -348,8 +357,6 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
                     raise ConfigError(f"Compose service {service_name!r} ports must be a list.")
                 if environment.is_development and config.port_publishing is None:
                     model["ports"] = _local_ports(model["ports"], service_name)
-                elif not config.publish_ports and config.port_publishing is None:
-                    model.pop("ports")
             if "expose" in model and not isinstance(model["expose"], list):
                 raise ConfigError(f"Compose service {service_name!r} expose must be a list.")
             mounts = model.get("volumes", [])
@@ -438,11 +445,11 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
         model["stop_grace_period"] = PROCESS_STOP_GRACE
         _merge(model, extra, f"services.{process}")
         services[process] = model
-    if config.port_publishing is not None:
+    if not include_port_candidates and (production or config.port_publishing is not None):
         available = available_ports(services, production=production)
         for service in services.values():
             service.pop("ports", None)
-        for port_id in config.port_publishing[environment.value]:
+        for port_id in (config.port_publishing or {}).get(environment.value, []):
             if port := available.get(port_id):
                 services[port.service].setdefault("ports", []).append(port.mapping)
     # Every container that runs the app's code, for Mutagen sync and the deploy script.
@@ -470,6 +477,10 @@ def build_compose(config: ShipConfig, project_root: Path, *, production: bool = 
             if "build" in model:
                 model["build"].setdefault("pull", True)
                 model.setdefault("image", f"{name}-{service_name}:local")
+    conflicts = sorted(config.app_volumes.keys() & volumes.keys())
+    if conflicts:
+        raise ConfigError(f"appVolumes conflicts with service volumes: {', '.join(conflicts)}.")
+    volumes.update(dict.fromkeys(sorted(config.app_volumes)))
     if volumes:
         compose["volumes"] = volumes
     return compose
@@ -487,13 +498,7 @@ def host_user(config: ShipConfig, *, direct_bind: bool = False) -> str | None:
 
 
 def compose_path(project_root: Path, *, production: bool = False) -> Path:
-    return docker_directory(project_root) / (PRODUCTION_FILE if production else DEVELOPMENT_FILE)
-
-
-def current_development_compose_path(project_root: Path) -> Path:
-    path = compose_path(project_root)
-    backup = project_root / LEGACY_BACKUP / DEVELOPMENT_FILE
-    return backup if not path.is_file() and backup.is_file() else path
+    return project_root / DOCKER_DIRECTORY / (PRODUCTION_FILE if production else DEVELOPMENT_FILE)
 
 
 def render(model: dict[str, Any]) -> str:

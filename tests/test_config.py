@@ -19,8 +19,23 @@ class ShipConfigTests(ProjectTestCase):
         self.assertIsNone(config.server)  # The recommended server for the app's interface.
         self.assertEqual("standard", config.silo_image)
         self.assertTrue(config.host_user)
-        self.assertFalse(config.publish_ports)
         self.assertEqual("app", config.app_service)
+
+
+    def test_app_volumes_round_trip_and_reject_invalid_mounts(self):
+        config = ShipConfig(app_volumes={"profiles": "/app/storage/profiles"})
+        config.write(self.root)
+        self.assertEqual(config, ShipConfig.read(self.root))
+        for mounts in (
+            {"../profiles": "/app/data"},
+            {"profiles": "/app"},
+            {"profiles": "/app/../etc"},
+            {"first": "/app/data", "second": "/app/data/child"},
+            {"first": "/app/data", "second": "/app/data"},
+        ):
+            with self.subTest(mounts=mounts):
+                _, problems = ShipConfig.from_data({"app": "main:app", "appVolumes": mounts})
+                self.assertIn("appVolumes", " ".join(problems))
 
     def test_every_field_round_trips_with_php_ship_names(self):
         config = ShipConfig(
@@ -28,14 +43,14 @@ class ShipConfigTests(ProjectTestCase):
             services={"database": "postgres", "cache": "redis"},
             additional_services=[AdditionalService("database", "mysql", "analytics")],
             service_names={"app": "client-app", "postgres": "client-db"}, external_network="shared_infra",
-            extensions=["community"], name="client", silo_image="distroless", publish_ports=True, host_user=False,
+            extensions=["community"], name="client", silo_image="distroless", port_publishing={"development": ["app:8000"], "production": ["app:8000"]}, host_user=False,
             processes={"worker": "python worker.py", "beat": ["python", "beat.py"]},
             deploy_commands=["python manage.py migrate --noinput", ["python", "seed.py"]],
             node_assets=True, django_collectstatic=True,
         )
         config.write(self.root)
         data = json.loads((self.root / "ship.json").read_text())
-        for key in ("additionalServices", "serviceNames", "externalNetwork", "siloImage", "publishPorts",
+        for key in ("additionalServices", "serviceNames", "externalNetwork", "siloImage", "portPublishing",
                     "hostUser", "processes", "deployCommands", "nodeAssets", "djangoCollectstatic"):
             self.assertIn(key, data)
         self.assertEqual([{"group": "database", "service": "mysql", "name": "analytics"}], data["additionalServices"])
@@ -112,7 +127,7 @@ class ShipConfigTests(ProjectTestCase):
 
     def test_lenient_read_keeps_valid_fields_next_to_invalid_ones(self):
         self.write_json({"app": "main:app", "framework": "django", "name": "BAD NAME", "extensions": ["x"],
-                         "processes": {"worker": "python worker.py"}, "publishPorts": True,
+                         "processes": {"worker": "python worker.py"}, "portPublishing": {"development": [], "production": ["app:8000"]},
                          "djangoCollectstatic": True})
         config = ShipConfig.lenient(self.root)
         self.assertIsNotNone(config)
@@ -120,7 +135,7 @@ class ShipConfigTests(ProjectTestCase):
         self.assertIsNone(config.name)
         self.assertEqual(["x"], config.extensions)
         self.assertEqual({"worker": "python worker.py"}, config.processes)
-        self.assertTrue(config.publish_ports)
+        self.assertEqual({"development": [], "production": ["app:8000"]}, config.port_publishing)
         self.assertTrue(config.django_collectstatic)
         self.assertEqual("django", config.framework)
         (self.root / "ship.json").write_text("{broken")

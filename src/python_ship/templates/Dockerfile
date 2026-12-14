@@ -60,6 +60,12 @@ COPY --from=builder --chown=10001:10001 /app /app
 # The app may write under /app at boot (collectstatic, caches); the venv stays read-only.
 RUN chown 10001:10001 /app \
     && /usr/local/bin/python -m pip uninstall --yes --quiet pip setuptools wheel
+# Docker seeds fresh volumes from the image path, including its ownership.
+ARG SHIP_APP_VOLUME_PATHS=""
+RUN set -e; \
+    printf '%s\n' "$SHIP_APP_VOLUME_PATHS" | while IFS= read -r directory; do \
+        if [ -n "$directory" ]; then mkdir -p "$directory" && chown -R 10001:10001 "$directory"; fi; \
+    done
 USER 10001:10001
 EXPOSE 8000
 
@@ -71,4 +77,10 @@ RUN if [ "$SHIP_PLAYWRIGHT" = "1" ]; then \
       && apt-get install -y --no-install-recommends libatomic1 \
       && rm -rf /var/lib/apt/lists/*; \
     fi
+ARG SHIP_APP_VOLUME_PATHS=""
+ARG SHIP_APP_VOLUME_OWNER=0:0
+RUN set -e; \
+    printf '%s\n' "$SHIP_APP_VOLUME_PATHS" | while IFS= read -r directory; do \
+        if [ -n "$directory" ]; then mkdir -p "$directory" && chown -R "$SHIP_APP_VOLUME_OWNER" "$directory"; fi; \
+    done
 EXPOSE 8000

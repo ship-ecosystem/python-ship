@@ -49,7 +49,7 @@ def main() -> None:
                     "--additional-service", "database=clickhouse:warehouse") != 0:
             raise SystemExit("Could not initialize the release fixture")
         config = ShipConfig.read(project)
-        replace(config, name="ship-clean-release", publish_ports=True,
+        replace(config, name="ship-clean-release",
                 deploy_commands=[["python", "-c", MIGRATE]]).write(project)
         if main_cli(project, "check") != 0 or main_cli(project, "release", "--tag", "ci1") != 0:
             raise SystemExit("Could not build the release fixture")

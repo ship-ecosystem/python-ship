@@ -89,8 +89,8 @@ is how it's registered (see [Extending without forking](#extending-without-forki
   `f"{context.resource_name}_data:/data"` and Ship declares the volume. Bind
   mounts (`./...`) are left alone in development and rejected in production.
 - **Development ports bind to `127.0.0.1`.** Ship rewrites `"8080:80"` to
-  `"127.0.0.1:8080:80"`, and drops ports from production unless `publishPorts`
-  is set. Give every published port a variable (`${MYSERVICE_PORT:-8080}`) so
+  `"127.0.0.1:8080:80"`. Production publishes only endpoints selected in
+  `portPublishing.production`. Give every published port a variable (`${MYSERVICE_PORT:-8080}`) so
   two projects can run side by side, and publish nothing from a named
   instance by default.
 - **Pin the image tag.** Every built-in image has an exact version, and

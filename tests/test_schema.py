@@ -33,7 +33,7 @@ class SchemaTests(ProjectTestCase):
                        services={"database": "postgres", "cache": "redis", "tasks": "celery"},
                        additional_services=[AdditionalService("database", "mysql", "analytics")],
                        service_names={"app": "web"}, external_network="shared", extensions=["x"], name="site",
-                       silo_image="distroless", publish_ports=True, host_user=False,
+                       silo_image="distroless", port_publishing={"development": ["app:8000"], "production": ["app:8000"]}, host_user=False,
                        processes={"worker": "python w.py", "beat": ["python", "b.py"]},
                        deploy_commands=["python manage.py migrate", ["python", "seed.py"]],
                        node_assets=True, django_collectstatic=True),
@@ -47,7 +47,7 @@ class SchemaTests(ProjectTestCase):
     @unittest.skipIf(jsonschema is None, "jsonschema is not installed")
     def test_php_ship_configs_validate_and_mistakes_do_not(self):
         validator = jsonschema.Draft202012Validator(SCHEMA)
-        php = {"php": "8.4", "node": "24", "services": {"database": "pgsql", "cache": "redis"},
+        php = {"php": "8.4", "node": "24", "services": {"database": "postgres", "cache": "redis"},
                "additionalServices": [{"group": "database", "service": "mysql", "name": "analytics"}],
                "phpExtensions": ["gd"], "deployCommands": ["php artisan migrate --force"],
                "processes": {"horizon": "php artisan horizon"}, "hostUser": True, "extensions": []}

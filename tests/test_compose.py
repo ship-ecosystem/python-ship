@@ -89,7 +89,7 @@ class DevelopmentModelTests(ProjectTestCase):
                 return fragment
 
         config = ShipConfig(services={"search": "extra"}, service_names={"app": "web", "extra": "preview"},
-                            publish_ports=True, port_publishing={
+                            port_publishing={
                                 "development": ["preview:9002", "preview:9004/udp", "preview:9005"],
                                 "production": ["web:8000"],
                             })
@@ -280,8 +280,26 @@ class ProductionModelTests(ProjectTestCase):
         self.assertNotIn("ports", production["services"]["silo"])
         self.assertEqual("${DB_PASSWORD:?DB_PASSWORD is required in .env.production}", app["environment"]["DB_PASSWORD"])
 
-    def test_publish_ports_is_explicit(self):
-        app = self.model(ShipConfig(app="main:app", publish_ports=True), production=True)["services"]["app"]
+    def test_app_volumes_are_shared_by_the_app_and_its_processes(self):
+        config = ShipConfig(app="main:app", app_volumes={"profiles": "/app/storage/profiles"},
+                            processes={"worker": "python worker.py"})
+        mount = {"type": "volume", "source": "profiles", "target": "/app/storage/profiles"}
+        for production in (False, True):
+            with self.subTest(production=production):
+                model = self.model(config, production=production)
+                app = model["services"]["app"]
+                self.assertIn(mount, app["volumes"])
+                self.assertEqual({"profiles": None}, model["volumes"])
+                self.assertEqual("/app/storage/profiles", app["build"]["args"]["SHIP_APP_VOLUME_PATHS"])
+                if production:
+                    self.assertEqual([mount], app["volumes"])
+                    self.assertEqual([mount], model["services"]["worker"]["volumes"])
+
+        with self.assertRaisesRegex(ConfigError, "conflicts with service volumes: postgres_data"):
+            self.model(ShipConfig(services={"database": "postgres"}, app_volumes={"postgres_data": "/app/data"}))
+
+    def test_production_requires_explicit_port_selection(self):
+        app = self.model(ShipConfig(app="main:app", port_publishing={"development": ["app:8000"], "production": ["app:8000"]}), production=True)["services"]["app"]
         self.assertEqual(["${APP_PORT:-8000}:8000"], app["ports"])
 
     def test_release_commands_run_before_the_server_and_escape_dollars(self):
@@ -357,7 +375,7 @@ class WrittenFileTests(ProjectTestCase):
                                                  "frontend": "node"},
                        additional_services=[AdditionalService("database", "postgres", "analytics")],
                        service_names={"app": "web"}, external_network="shared", processes={"worker": "python w.py $X"},
-                       publish_ports=True),
+                       port_publishing={"development": ["web:8000"], "production": ["web:8000"]}),
         )
         (self.root / ".env.production").write_text(
             "DB_PASSWORD=a\nDB_ROOT_PASSWORD=b\nAWS_SECRET_ACCESS_KEY=c\nMEILISEARCH_KEY=d\nANALYTICS_DB_PASSWORD=e\n")

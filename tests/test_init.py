@@ -4,8 +4,6 @@ from contextlib import contextmanager
 from dataclasses import replace
 import json
 import os
-import subprocess
-import sys
 import unittest
 from unittest.mock import patch
 
@@ -13,7 +11,7 @@ from python_ship import __version__
 from python_ship.config import AdditionalService, ConfigError, ShipConfig
 from python_ship.init import GITIGNORE, RELEASE_IGNORE_GUARD, ensure_gitignore
 from python_ship.services import RedisService
-from tests.helpers import FakeEntryPoint, ProjectTestCase, captured, entry_points_for, fake_docker, no_uv_prompt
+from tests.helpers import FakeEntryPoint, ProjectTestCase, captured, entry_points_for, no_uv_prompt
 
 
 @contextmanager
@@ -137,27 +135,25 @@ class NonInteractiveInitTests(ProjectTestCase):
 
 
 class RerunTests(ProjectTestCase):
-    def test_migration_archives_managed_files_and_keeps_existing_stack_addressable(self):
-        legacy = self.root / "ship"
-        legacy.mkdir()
-        self.write_config(app="main:app")
-        (legacy / ".ship-version").write_text("0.2.0\n")
-        (legacy / "Dockerfile").write_text("FROM custom\n")
-        (legacy / "docker-compose.generated.yml").write_text("# running stack\n")
+    def test_init_keeps_a_project_owned_ship_directory(self):
+        path = self.root / "ship"
+        path.mkdir()
+        (path / "Dockerfile").write_text("FROM custom\n")
+
         self.assertEqual(0, self.init())
-        launcher = self.root / "ship"
-        backup = self.root / "docker/ship-legacy"
-        self.assertEqual("FROM custom\n", (backup / "Dockerfile").read_text())
-        self.assertIn("docker/ship/app-entrypoint.py", (self.root / "docker/ship/Dockerfile").read_text())
-        with fake_docker() as docker, captured():
-            self.assertEqual(0, self.ship("ps"))
-            self.assertIn(str(backup / "docker-compose.generated.yml"), docker.last)
-            self.assertEqual(0, self.ship("up"))
-            self.assertEqual(0, self.ship("ps"))
-        self.assertIn(str(self.root / "docker/ship/docker-compose.generated.yml"), docker.last)
-        checked = subprocess.run([sys.executable, str(launcher), "check"], cwd=self.root.parent, check=False,
-                                 capture_output=True, text=True)
-        self.assertEqual(0, checked.returncode, checked.stderr)
+
+        self.assertEqual("FROM custom\n", (path / "Dockerfile").read_text())
+        self.assertTrue((self.root / "docker/ship/Dockerfile").is_file())
+
+    def test_init_rejects_invalid_app_volumes_without_discarding_the_config(self):
+        path = self.root / "ship.json"
+        contents = '{"app":"main:app","appVolumes":{"profiles":"/app/../profiles"}}'
+        path.write_text(contents)
+
+        self.assertEqual(1, self.init())
+
+        self.assertIn("appVolumes", self.init_output.stderr)
+        self.assertEqual(contents, path.read_text())
 
     def test_init_preserves_a_project_owned_launcher(self):
         launch = self.root / "ship"
@@ -172,7 +168,7 @@ class RerunTests(ProjectTestCase):
             app="main:app", python="3.12", services={"cache": "redis"},
             additional_services=[AdditionalService("database", "postgres", "analytics")],
             service_names={"redis": "cache"}, external_network="shared", name="custom-name",
-            publish_ports=True, host_user=False, processes={"worker": "python worker.py"},
+            port_publishing={"development": ["app:8000"], "production": ["app:8000"]}, host_user=False, processes={"worker": "python worker.py"},
             deploy_commands=["python migrate.py"], silo_image="distroless",
         )
         dockerfile = self.root / "docker/ship" / "Dockerfile"

@@ -88,13 +88,13 @@ class InstalledExampleDockerTests(DockerProjectTestCase):
     def test_service(self):
         (self.root / "main.py").write_text(SERVICE_APP)
         release = self.run_example(ShipConfig(app="main:app", services={"example": "example-http"}, extensions=["example-http"],
-                                              publish_ports=True), b"community-service-ok")
+                                              port_publishing={"development": ["app:8000"], "production": ["app:8000"]}), b"community-service-ok")
         self.assertIn("example-http", release["services"])
 
     def test_adapter(self):
         (self.root / "main.py").write_text(STARLETTE_APP)
         (self.root / "requirements.txt").write_text("starlette\n")
-        release = self.run_example(ShipConfig("example-starlette", "main:app", extensions=["example-starlette"], publish_ports=True),
+        release = self.run_example(ShipConfig("example-starlette", "main:app", extensions=["example-starlette"], port_publishing={"development": ["app:8000"], "production": ["app:8000"]}),
                                    b"community-adapter-ok")
         self.assertIn("import main", release["services"]["app"]["command"][2])
         result = subprocess.run(["docker", "compose", "--project-directory", str(self.root / "dist" / "ship" / "v1"),

@@ -39,7 +39,7 @@ class GarageService:
         return {context.service_name: {
             "expose": [3900, 3903],
             "build": {
-                "context": "./" + docker_path(context.project_root, "garage"),
+                "context": "./" + docker_path("garage"),
                 "dockerfile": "Dockerfile",
                 "args": {"GARAGE_RPC_PUBLIC_ADDR": f"{context.service_name}:3901"},
             },

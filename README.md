@@ -124,11 +124,35 @@ ship init -n --framework django --app project.asgi:application \
 
 ### Upgrading the project layout
 
-Run `ship init` after updating Python Ship. It publishes the current layout in
-`docker/ship/` and archives an older managed `ship/` directory in
-`docker/ship-legacy/` to make room for the launcher. Review customizations and
-update paths in your Compose override. See the
-[upgrade guide](docs/upgrading.md) for Dockerfile and data migrations.
+Move any old `ship/` directory aside before running `ship init`. Reapply
+your customizations to the files under `docker/ship/` and update any Compose
+override paths. See the [upgrade guide](docs/upgrading.md) for details.
+
+### Persisting application state
+
+Use `appVolumes` in `ship.json` for files the application writes and needs
+across releases, such as browser profiles or uploads.
+
+```json
+{
+  "app": "main:app",
+  "appVolumes": {
+    "browser_profiles": "/app/storage/browser-profiles"
+  }
+}
+```
+
+The app, its Ship-managed processes and its deploy commands share these named
+volumes. Docker scopes them to the Compose project. Use distinct project
+names when you need separate development and production state on the same
+Docker host. Mount data under distinct, non-overlapping subdirectories of
+`/app`. A mount hides any code or assets already at that path. Keep the
+Compose project name and volume name stable across deploys, and back up the
+volume separately from the release artifact.
+
+If your project has an older Dockerfile, review your edits and run
+`ship init --force` to publish the template that prepares writable mount
+directories for the app user.
 
 ### Choosing services
 
@@ -512,15 +536,14 @@ names match PHP Ship's `ship.json`, so a team using both reads one format:
 - `serviceNames` / `externalNetwork` — rename Compose services and attach the
   app and HTTP services to pre-existing Docker networks. `externalNetwork` accepts a name or nonempty list of names. See
   [Custom service names and an external network](#custom-service-names-and-an-external-network).
+- `appVolumes` — named volume mounts for [persistent application state](#persisting-application-state).
 - `name` — the Compose project name; defaults to the directory name. See
   [Running more than one project at once](#running-more-than-one-project-at-once).
 - `siloImage` — `"standard"` (default, omitted) or `"distroless"`. See
   [Silo on older CPUs](#silo-on-older-cpus).
-- `publishPorts` — legacy production publishing setting. Existing projects
-  without `portPublishing` keep their existing policy. New projects use
-  `portPublishing`.
 - `portPublishing` — selects generated host ports independently for development
-  and production. It takes precedence over `publishPorts`. Use the Compose
+  and production. When omitted, development uses its default mappings and
+  production publishes no ports. Use the Compose
   service name after any rename, followed by the container port. TCP is
   implicit. Append `/udp` or `/sctp` for those protocols. An empty list leaves
   all endpoints internal. Development binds to `127.0.0.1`.
@@ -590,7 +613,7 @@ which needs build files in `docker/ship/garage/`; add that one by re-running
 `ship init`.
 
 Re-running `ship init` works for every service. Every prompt defaults to the
-current selection, so pressing Enter keeps it. Settings such as `publishPorts`,
+current selection, so pressing Enter keeps it. Settings such as `appVolumes`,
 `hostUser`, `deployCommands` and `extensions` carry over from the existing
 `ship.json`. It reads the old file leniently, so one invalid field doesn't
 discard the rest.
@@ -860,8 +883,8 @@ terminal, instead of prompting and hanging the pipeline.
 The app listens on plain HTTP on port 8000; Ship doesn't terminate TLS. Put a
 TLS-terminating reverse proxy in front — one you already run (a load
 balancer, Cloudflare, Caddy, Traefik, nginx) or one you add through the
-override file. A proxy on the host can use `publishPorts: true`; for example,
-with `APP_PORT=8000` in `.env.production` and DNS pointing at the host, this
+override file. For a proxy on the host, include `app:8000` in
+`portPublishing.production`. With `APP_PORT=8000` in `.env.production` and DNS pointing at the host, this
 Caddyfile serves the release over HTTPS:
 
 ```caddyfile

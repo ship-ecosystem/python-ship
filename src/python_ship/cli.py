@@ -31,7 +31,6 @@ from .compose import (
     adapter_problems,
     build_compose,
     compose_path,
-    current_development_compose_path,
     host_user,
     render,
     resolve_selections,
@@ -44,7 +43,7 @@ from .contracts import ShipEnvironment
 from .environment import environment_warnings
 from .image_build import build_images, built_stack_prefix, run_pull_args
 from .init import InitOptions, ensure_dockerignore, ensure_gitignore, interactive_terminal, run_init
-from .layout import docker_directory
+from .layout import DOCKER_DIRECTORY
 from .mutagen import enabled as mutagen_enabled
 from .mutagen import start as start_mutagen
 from .mutagen import stop as stop_mutagen
@@ -123,11 +122,8 @@ def override_file(project: Path) -> Path | None:
     return next((project / name for name in OVERRIDE_FILES if (project / name).is_file()), None)
 
 
-def compose_prefix(project: Path, config: ShipConfig, *, regenerate: bool = False) -> list[str]:
+def compose_prefix(project: Path, config: ShipConfig) -> list[str]:
     """The `docker compose` prefix every development command shares, with the override file applied."""
-    active = current_development_compose_path(project)
-    if not regenerate and active != compose_path(project):
-        return _compose_args(project, active)
     return _compose_args(project, write_compose(config, project))
 
 
@@ -141,14 +137,14 @@ def _compose_args(project: Path, path: Path) -> list[str]:
 
 
 def existing_compose_prefix(project: Path) -> list[str]:
-    path = current_development_compose_path(project)
+    path = compose_path(project)
     if not path.is_file():
         fail("The development Compose file is missing; run `ship up` first.")
     return _compose_args(project, path)
 
 
 def service_running(project: Path, service: str) -> bool:
-    if not current_development_compose_path(project).is_file():
+    if not compose_path(project).is_file():
         return False
     command = existing_compose_prefix(project) + ["ps", "--services", "--status", "running"]
     result = subprocess.run(command, cwd=project, capture_output=True, text=True, check=False)
@@ -602,7 +598,7 @@ def create_app(adapter_commands: dict[str, list[str]] | None = None) -> typer.Ty
                 switch_manager(project, tool, run_on_node)
             # Only the generated frontend image changes; preserve the application Dockerfile.
             from .package_managers import node_dockerfile
-            (docker_directory(project) / "node/Dockerfile").write_text(node_dockerfile(project, config.node))
+            (project / DOCKER_DIRECTORY / "node/Dockerfile").write_text(node_dockerfile(project, config.node))
             terminal.success("Package manager updated. Review the lockfile, then run `ship up` to rebuild the frontend container.")
             return 0
         return execute(action)
@@ -694,7 +690,7 @@ def up() -> int:
     for item in setup_advice(config, project):
         if item.before_up:
             terminal.warning(item.message)
-    prefix = compose_prefix(project, config, regenerate=True)
+    prefix = compose_prefix(project, config)
     # A session left by an earlier container must go before Compose recreates it.
     stop_mutagen(project, required=mutagen_enabled())
     code = build_images(prefix + ["--progress", "plain", "build"], project,

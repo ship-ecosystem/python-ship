@@ -43,7 +43,7 @@ class ReleaseDockerTests(DockerProjectTestCase):
         (self.root / ".env.production").write_text(f"DB_PASSWORD=release-secret-value\nAPP_PORT={port}\n")
         self.assertEqual(0, self.init("--database", "postgres", *init_arguments), self.init_output.stderr)
         config = ShipConfig.read(self.root)
-        ShipConfig(**{**config.__dict__, "name": f"rel-{uuid.uuid4().hex[:10]}", "publish_ports": True,
+        ShipConfig(**{**config.__dict__, "name": f"rel-{uuid.uuid4().hex[:10]}",
                       "deploy_commands": deploy_commands}).write(self.root)
         with captured() as output:
             code = self.ship("release", "--tag", "1.0.0")

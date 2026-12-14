@@ -24,7 +24,7 @@ from .config import (
 )
 from .contracts import FrameworkAdapter
 from .environment import ENV_FILES, ensure_environment, environment_rows, environment_warnings
-from .layout import DOCKER_DIRECTORY, archive_legacy_directory, publish_launcher
+from .layout import DOCKER_DIRECTORY, publish_launcher
 from .plugins import Registry, load_extensions, supports_named_instances
 from .ports import Port, available_ports, port_number, suggest_ports
 from .production import read_env
@@ -55,7 +55,7 @@ DOCKERIGNORE = (
     "node_modules/\n**/node_modules/\nstaticfiles/\n"
     ".npmrc\n**/.npmrc\nauth.json\n**/auth.json\n"
     ".git\ndist/\nship/docker-compose.generated.yml\nship/docker-compose.production.yml\n"
-    "docker/ship/docker-compose.generated.yml\ndocker/ship/docker-compose.production.yml\ndocker/ship-legacy/\n"
+    "docker/ship/docker-compose.generated.yml\ndocker/ship/docker-compose.production.yml\n"
 )
 # Re-applied as the file's last lines before every production build, so a hand-edited
 # .dockerignore can't re-include a secret or an earlier release into the next image.
@@ -72,7 +72,6 @@ GITIGNORE = (
     "/ship/docker-compose.production.yml",
     "/docker/ship/docker-compose.generated.yml",
     "/docker/ship/docker-compose.production.yml",
-    "/docker/ship-legacy/",
 )
 
 VITE_SNIPPET = """\
@@ -370,12 +369,11 @@ def _host_ports(ports: list[Port], config: ShipConfig, settings: dict[str, str],
 
 def _prompt_ports(config: ShipConfig, root: Path) -> tuple[ShipConfig, dict[str, dict[str, str]]]:
     previous = ShipConfig.lenient(root)
-    base = replace(config, publish_ports=True, port_publishing=None)
     publishing: dict[str, list[str]] = {}
     settings: dict[str, dict[str, str]] = {}
     for environment in ("development", "production"):
         production = environment == "production"
-        model = build_compose(base, root, production=production)
+        model = build_compose(config, root, production=production, include_port_candidates=True)
         available = available_ports(model["services"], production=production)
         if config.port_publishing is not None:
             defaults = []
@@ -385,7 +383,7 @@ def _prompt_ports(config: ShipConfig, root: Path) -> tuple[ShipConfig, dict[str,
                 key = old_names.get(service, service)
                 defaults.append(f"{config.service_names.get(key, key)}:{target}")
         else:
-            defaults = [port.id for port in available.values() if port.legacy and (not production or config.publish_ports)]
+            defaults = [] if production else [port.id for port in available.values() if port.legacy]
         if production:
             terminal.note("Published production ports may be public. Clear App HTTP to use a proxy on the Docker network.")
         labels = {key: f"{_port_label(port, config)} · {port.target}/{port.protocol.upper()}" for key, port in available.items()}
@@ -398,7 +396,7 @@ def _prompt_ports(config: ShipConfig, root: Path) -> tuple[ShipConfig, dict[str,
             path = root / ".env.example"
         publishing[environment] = selected
         settings[environment] = _host_ports(ports, config, read_env(path), environment)
-    return replace(config, port_publishing=publishing, publish_ports=False), settings
+    return replace(config, port_publishing=publishing), settings
 
 
 def resolve_config(root: Path, options: InitOptions) -> ShipConfig:
@@ -625,8 +623,6 @@ def _run_init(root: Path, options: InitOptions) -> int:
     require_uv(interactive=options.interactive)
     published = publish_stubs(root, config, force=options.force)
     config.write(root)
-    if archive_legacy_directory(root):
-        typer.echo("Moved previous Docker files to docker/ship-legacy/. Review any customizations and update paths in your Compose override.")
     if not publish_launcher(root):
         typer.echo("Kept the existing project path `ship`. Use the installed `ship` command.")
     ensure_dockerignore(root)

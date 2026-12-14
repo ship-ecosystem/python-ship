@@ -30,7 +30,7 @@ class ProductionDockerTests(DockerProjectTestCase):
         (self.root / ".env.production").write_text(f"DB_PASSWORD=production-secret-value\nAPP_PORT={self.port}\n")
         self.assertEqual(0, self.init("--database", "postgres", *init_arguments), self.init_output.stderr)
         config = ShipConfig.read(self.root)
-        ShipConfig(**{**config.__dict__, "publish_ports": True, **fields}).write(self.root)
+        ShipConfig(**{**config.__dict__, "port_publishing": {"development": ["app:8000"], "production": ["app:8000"]}, **fields}).write(self.root)
         with captured() as output:
             self.assertEqual(0, self.ship("check"), output.stderr)
             code = self.ship("build")
@@ -59,6 +59,14 @@ class ProductionDockerTests(DockerProjectTestCase):
         self.exec("app", HARDENING)
         self.exec("worker", DB_PROBE + "; import os; assert os.getuid()==10001")
         self.restart_and_check("/", b"hello from plain ASGI")
+
+    def test_named_app_volume_is_writable_and_survives_recreation(self):
+        self.prepare(None, "--app", "main:app", app_volumes={"profiles": "/app/storage/profiles"})
+        probe = "from pathlib import Path; path = Path('/app/storage/profiles/probe'); "
+        self.exec("app", "import os; assert os.getuid() == 10001; " + probe + "path.write_text('persisted')")
+        result = self.compose("up", "-d", "--wait", "--force-recreate", "--no-deps", "app", production=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.exec("app", probe + "assert path.read_text() == 'persisted'")
 
     def test_django_release_commands_collectstatic_and_dependencies(self):
         settings = self.root / "project"

@@ -2,31 +2,25 @@
 
 Field names follow PHP Ship's ship.json so a team using both reads one format:
 ``services``, ``additionalServices``, ``serviceNames``, ``externalNetwork``,
-``publishPorts``, ``portPublishing``, ``deployCommands``, ``processes``, ``siloImage``,
+``portPublishing``, ``deployCommands``, ``processes``, ``siloImage``,
 ``hostUser``, ``name`` and ``extensions`` mean the same thing in both. The
 Python-specific fields are ``framework``, ``app``, ``python``, ``server``,
-``nodeAssets`` and ``djangoCollectstatic``.
+``nodeAssets``, ``djangoCollectstatic`` and ``appVolumes``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 from typing import Any
 
 from .security import DEFAULT_PYTHON, problem_with
 
-# Alternative spellings accepted in ship.json, normalized on read. PHP Ship and Python Ship
-# both accept "pgsql" and "postgres" for PostgreSQL, and both write "postgres".
-SERVICE_ALIASES = {"pgsql": "postgres"}
+_REMOVED_PORTS = 'ship.json "publishPorts" was removed; use "portPublishing".'
 SCHEMA_URL = "https://raw.githubusercontent.com/ship-ecosystem/spec/main/schemas/ship.schema.json"
-
-
-def canonical_service(key: str) -> str:
-    return SERVICE_ALIASES.get(key, key)
 
 
 class ConfigError(ValueError):
@@ -37,6 +31,8 @@ SERVICE_NAME = re.compile(r"[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*")
 INSTANCE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 NETWORK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 PUBLISHED_PORT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*:([1-9][0-9]{0,4})(?:/(?:udp|sctp))?")
+APP_VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+APP_VOLUME_PATH = re.compile(r"/app(?:/(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]+)+")
 SILO_IMAGES = ("standard", "distroless")
 # Default capability for providers that predate the supports_named_instances attribute.
 GROUPS_SUPPORTING_ADDITIONAL_INSTANCES = ("database", "cache", "storage", "search", "mail")
@@ -48,8 +44,8 @@ RESERVED_COMMANDS = frozenset({
 
 FIELDS = (
     "$schema", "framework", "app", "python", "server", "services", "additionalServices", "serviceNames",
-    "externalNetwork", "extensions", "name", "siloImage", "publishPorts", "portPublishing", "hostUser",
-    "processes", "deployCommands", "nodeAssets", "djangoCollectstatic", "node", "build",
+    "externalNetwork", "extensions", "name", "siloImage", "portPublishing", "hostUser",
+    "processes", "deployCommands", "nodeAssets", "djangoCollectstatic", "node", "build", "appVolumes",
 )
 
 Command = str | list[str]
@@ -90,13 +86,13 @@ class ShipConfig:
     extensions: list[str] = field(default_factory=list)
     name: str | None = None
     silo_image: str = "standard"
-    publish_ports: bool = False
     port_publishing: dict[str, list[str]] | None = None
     host_user: bool = True
     processes: dict[str, Process] = field(default_factory=dict)
     deploy_commands: list[Command] = field(default_factory=list)
     node_assets: bool = False
     django_collectstatic: bool = False
+    app_volumes: dict[str, str] = field(default_factory=dict)
 
     @property
     def external_networks(self) -> list[str]:
@@ -134,6 +130,10 @@ class ShipConfig:
         data, _ = _load(project_root / "ship.json")
         if data is None:
             return None
+        if "publishPorts" in data:
+            raise ConfigError(_REMOVED_PORTS)
+        if problems := app_volume_problems(data.get("appVolumes", {})):
+            raise ConfigError(" ".join(problems))
         values: dict[str, Any] = {}
         for key in FIELDS:
             if key not in data or key == "$schema":
@@ -150,6 +150,9 @@ class ShipConfig:
     def from_data(cls, data: dict[str, Any]) -> tuple[ShipConfig | None, list[str]]:
         problems: list[str] = []
         unknown = sorted(set(data) - set(FIELDS))
+        if "publishPorts" in unknown:
+            problems.append(_REMOVED_PORTS)
+            unknown.remove("publishPorts")
         if unknown:
             problems.append(f"ship.json has unknown fields: {', '.join(unknown)}.")
 
@@ -210,7 +213,7 @@ class ShipConfig:
                 if name in seen:
                     problems.append(f"ship.json \"additionalServices\" uses the name {name!r} twice.")
                 seen.add(name)
-                additional.append(AdditionalService(group, canonical_service(service), name))
+                additional.append(AdditionalService(group, service, name))
 
         service_names = data.get("serviceNames", {})
         if not isinstance(service_names, dict) or any(
@@ -250,7 +253,7 @@ class ShipConfig:
             problems.append("ship.json \"siloImage\" must be \"standard\" or \"distroless\".")
 
         booleans = {}
-        for key in ("publishPorts", "hostUser", "nodeAssets", "djangoCollectstatic"):
+        for key in ("hostUser", "nodeAssets", "djangoCollectstatic"):
             value = data.get(key, key == "hostUser")
             if not isinstance(value, bool):
                 problems.append(f"ship.json \"{key}\" must be true or false.")
@@ -268,6 +271,9 @@ class ShipConfig:
                         problems.append(f'portPublishing.{environment} must list service:port IDs (optionally /udp or /sctp).')
                     elif len(ports) != len(set(ports)):
                         problems.append(f'portPublishing.{environment} contains duplicate ports.')
+
+        app_volumes = data.get("appVolumes", {})
+        problems.extend(app_volume_problems(app_volumes))
 
         processes = data.get("processes", {})
         if not isinstance(processes, dict):
@@ -299,20 +305,20 @@ class ShipConfig:
             server=server,
             node=node,
             build=dict(build),
-            services={group: canonical_service(key) for group, key in services.items()},
+            services=dict(services),
             additional_services=additional,
-            service_names={canonical_service(old): new for old, new in service_names.items()},
+            service_names=dict(service_names),
             external_network=external_network,
             extensions=list(extensions),
             name=name,
             silo_image=silo_image,
-            publish_ports=booleans["publishPorts"],
             port_publishing=port_publishing,
             host_user=booleans["hostUser"],
             processes=dict(processes),
             deploy_commands=list(deploy_commands),
             node_assets=booleans["nodeAssets"],
             django_collectstatic=booleans["djangoCollectstatic"],
+            app_volumes=dict(app_volumes),
         ), []
 
     def to_json(self) -> dict[str, Any]:
@@ -339,8 +345,6 @@ class ShipConfig:
             payload["name"] = self.name
         if self.silo_image != "standard":
             payload["siloImage"] = self.silo_image
-        if self.publish_ports:
-            payload["publishPorts"] = True
         if self.port_publishing is not None:
             payload["portPublishing"] = {key: list(ports) for key, ports in self.port_publishing.items()}
         if not self.host_user:
@@ -353,6 +357,8 @@ class ShipConfig:
             payload["nodeAssets"] = True
         if self.django_collectstatic:
             payload["djangoCollectstatic"] = True
+        if self.app_volumes:
+            payload["appVolumes"] = dict(self.app_volumes)
         return payload
 
     def write(self, project_root: Path) -> None:
@@ -364,10 +370,25 @@ _ATTRIBUTES = {
     "services": "services", "additionalServices": "additional_services",
     "serviceNames": "service_names", "externalNetwork": "external_network",
     "extensions": "extensions", "name": "name", "siloImage": "silo_image",
-    "publishPorts": "publish_ports", "portPublishing": "port_publishing", "hostUser": "host_user", "processes": "processes",
+    "portPublishing": "port_publishing", "hostUser": "host_user", "processes": "processes",
     "deployCommands": "deploy_commands", "nodeAssets": "node_assets",
-    "djangoCollectstatic": "django_collectstatic", "node": "node", "build": "build",
+    "djangoCollectstatic": "django_collectstatic", "node": "node", "build": "build", "appVolumes": "app_volumes",
 }
+
+
+def app_volume_problems(value: Any) -> list[str]:
+    if not isinstance(value, dict) or any(
+        not isinstance(name, str) or not APP_VOLUME_NAME.fullmatch(name)
+        or not isinstance(path, str) or not APP_VOLUME_PATH.fullmatch(path)
+        for name, path in value.items()
+    ):
+        return ['ship.json "appVolumes" must map Docker volume names to absolute subdirectories of /app.']
+    paths = set(value.values())
+    if len(paths) != len(value) or any(
+        str(parent) in paths for path in paths for parent in PurePosixPath(path).parents
+    ):
+        return ['ship.json "appVolumes" mount paths must be unique and cannot overlap.']
+    return []
 
 
 def _valid_published_port(value: object) -> bool:
